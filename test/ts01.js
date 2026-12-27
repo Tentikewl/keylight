@@ -66,9 +66,18 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   // the wrong key must change nothing: same place, no points, same light
   const at = () => p.evaluate(() => [game.idx, game.hits, game.score, songT]); await p.waitForFunction(() => songT === game.next.t); const was = await at();
   for (const n of [60, 62, 55, 79]) await p.evaluate(n => key(n), n); await p.waitForFunction(() => game.wrong >= 4); await p.waitForTimeout(1500); assert.deepEqual(await at(), was); assert(await p.evaluate(() => lit.has(67) && /octave|Wrong/.test(judge.textContent || 'Wrong')));
-  await p.evaluate(() => key(67)); await p.waitForFunction(i => game.idx > i, was[0]);
+  // In play-and-sing mode the piano mutes lit keys. So Keylight plays a lit key itself until it is let go, and leaves the others alone.
+  const tune = n => p.evaluate(n => band.filter(m => m[1] === n && (m[0] === 0x91 ? m[2] === 110 : m[0] === 0x81)).map(m => m[0]), n);
+  assert(await p.evaluate(() => !band.some(m => m[0] === 0x91 && m[2] === 110 && [62, 55, 79].includes(m[1]))));
+  await p.evaluate(() => { band.length = 0; key(67); }); await p.waitForFunction(i => game.idx > i, was[0]); await p.waitForTimeout(300); assert.deepEqual(await tune(67), [0x91]);
+  await p.evaluate(() => keyUp(67)); await p.waitForFunction(() => band.some(m => m[0] === 0x81 && m[1] === 67), null, { timeout: 3000 }); assert.deepEqual(await tune(67), [0x91, 0x81]);
   // a remix starts in practice too, with the band coming from the piano and no phone audio
-  await p.click('#pause'); await p.click('#back'); await p.evaluate(() => { sent.length = band.length = 0; }); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); assert.equal(await p.evaluate(() => route.value + wait.checked + accept.value), 'pianotrueexact');
+  await p.click('#pause'); await p.click('#back');
+  // with the band on the phone, follow-along mode is used, where every key makes its own sound
+  await p.evaluate(() => { route.value = 'phone'; route.dispatchEvent(new Event('change')); }); await p.waitForFunction(() => modes[0x7301] === 1 && !modes[0x7201]);
+  await p.evaluate(() => { band.length = 0; shown.set(50, 4); litKey(50); shown.delete(50); }); await p.waitForTimeout(100); assert.deepEqual(await tune(50), []);
+  await p.evaluate(() => { route.value = 'piano'; route.dispatchEvent(new Event('change')); }); await p.waitForFunction(() => modes[0x7201] === 1 && !modes[0x7301]);
+  await p.evaluate(() => { sent.length = band.length = 0; }); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); assert.equal(await p.evaluate(() => route.value + wait.checked + accept.value), 'pianotrueexact');
   await p.click('#perform');
   await p.evaluate(() => { window.ons = []; const push = sent.push.bind(sent); sent.push = m => { if (m.join() === '240,0,48,9,3,1,0,0,247') ons.push(songT); return push(m); }; window.gaps = []; let l = 0; const f = t => { if (l) gaps.push(t - l); l = t; requestAnimationFrame(f); }; requestAnimationFrame(f); const c0 = ctl; window.asked = []; ctl = (n, v) => { if (n === 'rhythmOn' && v) asked.push([songT, song.bars[boxAt].t]); return c0(n, v); }; });
   await p.click('#go'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91 && m[2]).length > 12 && sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247') && audio === null, null, { timeout: 15000 });

@@ -14,8 +14,10 @@ let queue = Promise.resolve();
 function send(msg) { if (kb.out && msg) return kb.out(msg); }
 // The TS and TP keyboards need different messages for the same thing. Unsupported ones are skipped.
 function ctl(name, v) { const f = (kb.ts ? C.TS : C.MSG)[name]; if (f) send(f(v)); }
-function guide(on) { if (kb.ts) return tsMode(on ? (singMode ? 'sing' : 'guide') : ''); if (way.mode) return send(C.MSG[way.mode](on)); }
+function guide(on) { if (kb.ts) return tsMode(on ? (singMode && (viaPiano() || trying || drumming) ? 'sing' : 'guide') : ''); if (way.mode) return send(C.MSG[way.mode](on)); }
 // TuPTuP's app uses drums only in play-and-sing mode, and turns them off in follow-along mode. Never ask for both.
+// In play-and-sing mode the piano mutes lit keys, so it is used only when the piano plays the band, and lit() plays the note instead.
+let trying = false; // the drum tests need play-and-sing mode wherever the songs play
 let tsNow = '';
 function tsMode(want) { let p; if (tsNow && tsNow !== want) p = send(C.TS[tsNow](false)); tsNow = want; return want ? send(C.TS[want](true)) : p; }
 const TP_ONLY = ['find1', 'soundL'], TS_ONLY = ['toneL', 'nextTone', 'reverbL', 'rhythmBox', 'matchL', 'quietL', 'tsNote', 'bandCheck'], menus = {};
@@ -30,8 +32,8 @@ function connected(out, name, kind, close) {
   kb.ts = C.isTs(name); showMenus(); kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
   $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
-  info.name = `${name} (${kind})`; tsNow = ''; ctl('hello'); guide(true); pianoKeys(); ctl('allOff'); showHeard();
   if (kb.ts && !store.get('routeSet', false)) { $('route').value = 'piano'; store.set('route', 'piano'); store.set('routeSet', true); showSync(); } // the TS01 plays the band itself unless told otherwise
+  info.name = `${name} (${kind})`; tsNow = ''; ctl('hello'); guide(true); pianoKeys(); ctl('allOff'); showHeard();
 }
 function disconnected(why) {
   kb.out = kb.close = null; shown.clear();
@@ -141,7 +143,7 @@ function showHeard() {
 function onMidi(m) {
   const st = m[0] & 0xf0;
   if (kb.ts && (m[0] & 15) && st <= 0x90 && playing.has((m[0] & 15) << 8 | m[1])) return; // the band's own note coming back, not a key
-  if (st === 0x90 && m[2]) { info.notes++; info.last = m[1]; showHeard(); keyDown(m[1], true); }
+  if (st === 0x90 && m[2]) { info.notes++; info.last = m[1]; showHeard(); litKey(m[1]); keyDown(m[1], true); }
   else if (st === 0x80 || st === 0x90) keyUp(m[1]);
   else if (kb.ts) {
     if (m[0] === 0xf0 && m[1] === 0 && [0x22, 0x30, 0x38, 0x39, 0x72, 0x73].includes(m[2])) (info.acks ||= {})[m.slice(2, 4).map(x => x.toString(16).padStart(2, '0')).join('')] = m.slice(5, 9).join('.');
@@ -151,13 +153,13 @@ function onMidi(m) {
   } else { const h = C.parseHello(m); if (h) info.hello = `firmware ${h.firmware}`; else if (info.other.length < 6 && m[0] !== 0xb0) info.other.push(m.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. `; }
 }
 // Only differences are sent, so Bluetooth is not flooded.
-const shown = new Map(); let sweepId = 0;
+const shown = new Map(), wasLit = new Map(); let sweepId = 0;
 function showLights(want) {
   if (kb.ts) {
     const same = want.size === shown.size && [...want].every(([p, c]) => shown.get(p) === c);
     if (same && (!want.size || !running || wall() - litAt < 1200)) return; // say it again now and then, in case one got lost
     litAt = wall();
-    shown.clear(); for (const [p, c] of want) shown.set(p, c);
+    for (const p of shown.keys()) if (!want.has(p)) wasLit.set(p, litAt); shown.clear(); for (const [p, c] of want) shown.set(p, c);
     return sendTs();
   }
   for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.encodeLight(way, p + lightShift, 0)); shown.delete(p); }
@@ -237,11 +239,11 @@ const keyVolume = v => ctl('volume', kb.ts ? Math.round(v / 20 * 127) : v);
 $('vol').onchange = needKb(() => keyVolume(+$('vol').value));
 $('reverb').onchange = needKb(() => ctl('reverb', $('reverb').checked));
 $('rhythm').append(...C.RHYTHMS.map(([v, n]) => new Option(n, v))); let drumming = false;
-function drums(on) { drumming = on; if (on) { ctl('tempo', +$('bpm').value); ctl('rhythm', +$('rhythm').value); } ctl('rhythmOn', on); $('drum').textContent = on ? 'Stop drums' : 'Start drums'; }
+function drums(on) { drumming = on; guide(true); if (on) { ctl('tempo', +$('bpm').value); ctl('rhythm', +$('rhythm').value); } ctl('rhythmOn', on); $('drum').textContent = on ? 'Stop drums' : 'Start drums'; }
 $('drum').onclick = needKb(() => drums(!drumming)); $('rhythm').onchange = $('bpm').onchange = () => { if (drumming) drums(true); };
 for (const [k, d] of [['match', true], ['quiet', false], ['route', 'phone'], ['tune', 'perform'], ['level', 'medium']]) {
   const e = $(k), f = e.type === 'checkbox' ? 'checked' : 'value'; e[f] = store.get(k, d);
-  e.addEventListener('change', () => { store.set(k, e[f]); if (!$('play').hidden) reload(k === 'route'); showSync(); });
+  e.addEventListener('change', () => { store.set(k, e[f]); if (k === 'route' && kb.out) guide(true); if (!$('play').hidden) reload(k === 'route'); showSync(); });
 }
 // Difficulty is a row of buttons. The menu behind it holds the value.
 $('level').after(...[...$('level').options].map(o => { const b = document.createElement('button'); b.type = 'button'; b.textContent = o.text; b.onclick = () => { $('level').value = o.value; $('level').dispatchEvent(new Event('change')); }; b.dataset.v = o.value; return b; }));
@@ -302,10 +304,10 @@ const WAYS = [
 $('wayBtns').append(...WAYS.map((w, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = i + 1; b.setAttribute('aria-pressed', false); b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); return b; }));
 const setDrums = d => { singMode = d.sing; drumBy = d.by; drumVol = !!d.vol; };
 async function findDrums() {
-  const id = ++beatOn, live = () => id === beatOn && !!kb.out; if (drumming) drums(false); boxOff();
+  const id = ++beatOn, live = () => id === beatOn && !!kb.out; if (drumming) drums(false); boxOff(); trying = true;
   $('bandBox').hidden = false; $('bandOut').textContent = ''; $('bandSave').hidden = $('wayBtns').hidden = true; for (const b of $('wayBtns').children) b.setAttribute('aria-pressed', false);
   for (let i = 0; i < WAYS.length && live(); i++) { $('bandAsk').textContent = `Playing number ${i + 1} of ${WAYS.length}`; $('bandNum').textContent = i + 1; await nap(700); if (live()) await WAYS[i].run(live); await nap(500); }
-  if (id !== beatOn) return; boxOff(); setDrums(drumWay); if (kb.out) { guide(true); pianoKeys(); }
+  if (id !== beatOn) return; trying = false; boxOff(); setDrums(drumWay); if (kb.out) { guide(true); pianoKeys(); }
   $('bandNum').textContent = ''; $('bandAsk').textContent = 'Tap every number that had drums, then tap Done. If none did, just tap Done.';
   $('bandSave').hidden = $('wayBtns').hidden = false;
 }
@@ -363,7 +365,19 @@ function keyDown(p, fromKb) {
   if (!over && game.over(songT)) { stage.boom(); shout('Overdrive'); } else if (game.streak && game.streak % 50 === 0) { stage.boom(); shout(`${game.streak} streak`); }
 }
 const sing = n => { const d = Math.max(0.12, n.d / rate()); if (viaPiano()) pianoNote(3, n.pitch, 100, d); else blip(n.pitch, d, 0.22); };
-const keyUp = p => held.delete(p);
+// Play a muted lit key ourselves until it is let go. A light needs a moment to change on the piano, so one that just went out still counts.
+const litSound = new Map();
+function litKey(k) {
+  const p = k - lightShift; if (!kb.ts || tsNow !== 'sing' || (running && $('quiet').checked)) return;
+  if (!shown.has(p) && !(wall() - wasLit.get(p) < 120)) return;
+  const id = 1 << 8 | k, me = {}; if (playing.has(id)) send([0x81, k, 0]);
+  playing.set(id, me); litSound.set(k, me); send([0x91, k, 110]); setTimeout(litOff, 8000, k, me);
+}
+function litOff(k, me = litSound.get(k)) {
+  if (!me || litSound.get(k) !== me) return; litSound.delete(k);
+  if (playing.get(1 << 8 | k) === me) { playing.delete(1 << 8 | k); send([0x81, k, 0]); }
+}
+const keyUp = p => { held.delete(p); litOff(p); };
 const PC = 'awsedftgyhujkolp';
 addEventListener('keydown', e => {
   if ($('play').hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /SELECT|INPUT/.test(e.target.tagName)) return;
@@ -533,7 +547,7 @@ for (const t of ['songsTab', 'pianoTab']) $(t + 'B').onclick = () => tab(t);
 let song = null, part = null, game = null, notes = [], audio = null, audioURL = null, back = [], backI = 0, running = false, finished = false, songT = 0, last = 0, length = 0, openId = 0, stage = null, counted = 9, lock = null;
 const rate = () => +$('speed').value, cv = $('cv'), files = new Map();
 async function openSong(e) {
-  const id = ++openId; beatOn++; audioCtx(); toast('Loading ' + e.title + '…');
+  const id = ++openId; beatOn++; trying = false; audioCtx(); toast('Loading ' + e.title + '…');
   try {
     if (!stage) throw new Error('this browser cannot draw 3D');
     let fl = null, s = e.song;
