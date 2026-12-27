@@ -12,7 +12,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
 (async () => {
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.addInitScript(() => {
-    window.lit = new Map(); window.most = 0; window.sent = []; let mode = 0, buf = [], cb;
+    window.lit = new Map(); window.most = 0; window.sent = []; let mode = 0, buf = [], cb, cb2;
     const tell = a => setTimeout(() => cb({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2);
     const reply = (...m) => tell([0xad, 0xe5, 0xf0, 0, ...m, 0xe5, 0xf7]);
     const got = v => {
@@ -24,9 +24,13 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
       if (id === 0x0409) { lit.clear(); reply(4, 9, 1, 1); }
       if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
     };
-    window.key = n => { if (mode) tell([128, 128, 0x90, n, 80]); };
+    // Keys arrive only on the second channel, as seen on a real TS01 in Bluefy. twice: on both channels.
+    const say = (f, a) => setTimeout(() => f({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2); let ts = 0;
+    window.key = (n, twice) => { if (!mode) return; const a = [0xbe, 128 | ts++ & 127, 0x90, n, 30]; say(cb2, a); if (twice) say(cb, a); };
+    window.up2 = () => say(cb2, [0x85, 0xa3, 0x80, 0x4c, 0, 0xa3, 0x80, 0x45, 0]);
+    const ch2 = { uuid: 'second', addEventListener: (_, f) => cb2 = f, startNotifications: async () => {}, properties: { notify: true } };
     const ch = { addEventListener: (_, f) => cb = f, startNotifications: async () => {}, properties: { write: true, writeWithoutResponse: true, notify: true }, writeValueWithResponse: async v => got(v), writeValueWithoutResponse: async v => got(v) };
-    Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP TS01-MIDI', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }) }), disconnect() {} } }) } });
+    Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP TS01-MIDI', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }), getPrimaryServices: async () => [{ uuid: 'x', getCharacteristics: async () => [ch2] }] }), disconnect() {} } }) } });
   });
   await p.goto('file://' + path.resolve(__dirname, '../index.html')); await p.click('#ble'); await p.waitForSelector('#status.on');
   assert(await p.isHidden('#find1') && await p.isHidden('#soundL'));
@@ -35,6 +39,8 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.screenshot({ path: 'ts01.png', fullPage: true });
   await p.click('#t2'); await p.waitForFunction(() => most >= 7); await p.waitForFunction(() => lit.size === 0, null, { timeout: 8000 }); // 7 keys needs a split message
   await p.evaluate(() => key(64)); await p.waitForFunction(() => /1 notes heard, last one E4/.test(document.getElementById('heard').textContent));
+  await p.evaluate(() => { key(76, true); key(69); up2(); }); await p.waitForFunction(() => info.notes === 3 && info.last === 69); await p.waitForTimeout(100);
+  assert.deepEqual(await p.evaluate(() => [info.notes, held.size]), [3, 1]); // the copy was dropped, and both releases in one packet were read (E4 is still down)
   await p.selectOption('#effect', '2'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,8,7,3,1,0,0,247'));
   await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });

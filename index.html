@@ -55,7 +55,7 @@ aside select,aside button{background:var(--bg)}aside select{max-width:180px}
   <ul id="songs"></ul>
  </div>
  <aside>
-  <section><h2>Can it hear you? (version 6)</h2><p id="heard"></p><pre id="raw"></pre></section>
+  <section><h2>Can it hear you? (version 7)</h2><p id="heard"></p><pre id="raw"></pre></section>
   <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green.</p>
    <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button><button id="find1" class="main">Find my lights</button></div>
    <div id="finder" hidden><h2 id="fh"></h2><p id="fp"></p><div class="row"><button id="fyes" class="main">Yes, lit up</button><button id="fno">No, nothing</button><button id="fagain">Repeat</button><button id="fstop">Stop</button><button id="fcopy" hidden>Refresh</button></div><pre id="report" hidden></pre></div>
@@ -620,10 +620,18 @@ $('ble').onclick = async () => {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'Tu' }, { namePrefix: 'TS' }, { namePrefix: 'TP' }], optionalServices: [SVC, ...OTHER] });
     $('status').textContent = 'Connecting…'; freshInfo();
     const server = await dev.gatt.connect(), ch = await (await server.getPrimaryService(SVC)).getCharacteristic(CHR);
-    const dec = new C.BleDecoder(onMidi);
-    const read = (c, use) => e => {
-      const v = (e.target && e.target.value) || c.value; if (!v) return;
-      const b = new Uint8Array(v.buffer || v, v.byteOffset || 0, v.byteLength); heard(b, use ? '' : 'other channel '); if (use) dec.push(b);
+    // The TS01 in Bluefy delivers its keys on a second channel, so every channel is decoded.
+    // If the same packet arrives on two channels, only the first copy counts.
+    const recent = [];
+    const read = (c, main) => {
+      const dec = new C.BleDecoder(onMidi);
+      return e => {
+        const v = (e.target && e.target.value) || c.value; if (!v) return;
+        const b = new Uint8Array(v.buffer || v, v.byteOffset || 0, v.byteLength), id = b.join(), now = wall();
+        while (recent.length && now - recent[0].t > 200) recent.shift();
+        const copy = recent.findIndex(r => r.id === id && r.c !== c); if (copy >= 0) return void recent.splice(copy, 1);
+        recent.push({ id, c, t: now }); heard(b, main ? '' : 'other channel '); dec.push(b);
+      };
     };
     ch.addEventListener('characteristicvaluechanged', read(ch, true));
     await ch.startNotifications();
@@ -661,7 +669,7 @@ $('usb').onclick = async () => {
     if (!o) toast('Connected, but this keyboard does not accept messages over USB, so lights will not work. Try Bluetooth.');
   } catch (e) { toast('USB MIDI failed: ' + e.message); }
 };
-// Keys might be reported on a second channel. This only listens and shows the bytes; it never writes there.
+// Keys might be reported on a second channel. This only listens; it never writes there.
 async function listenElsewhere(server, main, read) {
   try {
     for (const s of await within(server.getPrimaryServices(), 4000)) for (const c of await within(s.getCharacteristics(), 4000)) {
