@@ -1,0 +1,326 @@
+'use strict';
+const C = window.Core, $ = id => document.getElementById(id), wall = () => performance.now();
+let toastT; const toast = s => { $('toast').textContent = s; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 5000); };
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('kl.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('kl.' + k, JSON.stringify(v)); } catch {} } };
+let lo = store.get('lo', 48), hi = store.get('hi', 84), lightShift = store.get('shift', 0);
+
+// ---------- keyboard connection ----------
+const kb = { out: null, kind: '', close: null };
+let queue = Promise.resolve();
+function send(msg) { if (kb.out) kb.out(msg); }
+function connected(out, name, kind, close) {
+  kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
+  $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
+  $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
+  send(C.MSG.hello()); send(C.MSG.allOff());
+}
+function disconnected(why) {
+  kb.out = kb.close = null; shown.clear();
+  $('status').textContent = why || 'Keyboard not connected'; $('status').className = '';
+  $('ble').hidden = $('usb').hidden = false; $('drop').hidden = true;
+}
+$('drop').onclick = () => { send(C.MSG.allOff()); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
+const SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
+$('ble').onclick = async () => {
+  if (!navigator.bluetooth) return toast('This browser has no Bluetooth access. Use Chrome on a computer or Android phone, or Bluefy on iPhone.');
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'Tu' }, { namePrefix: 'TS' }, { namePrefix: 'TP' }], optionalServices: [SVC] });
+    $('status').textContent = 'Connecting…';
+    const ch = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+    const dec = new C.BleDecoder(onMidi);
+    ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; dec.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); });
+    await ch.startNotifications();
+    // Some browsers (Bluefy on iPhone) may only have the older writeValue, or no properties list.
+    const quick = !ch.properties || ch.properties.writeWithoutResponse !== false;
+    const write = p => quick && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(p) : ch.writeValueWithResponse && !quick ? ch.writeValueWithResponse(p) : ch.writeValue(p);
+    dev.addEventListener('gattserverdisconnected', () => disconnected('Keyboard disconnected'), { once: true });
+    connected(msg => { for (const p of C.blePackets(msg, Math.floor(wall()) & 8191)) queue = queue.then(() => write(p)).catch(() => {}); },
+      dev.name || 'keyboard', 'ble', () => dev.gatt.disconnect());
+  } catch (e) { disconnected(); if (e.name !== 'NotFoundError') toast('Bluetooth failed: ' + e.message + '. Close the TuPTuP app on every phone nearby and try again.'); }
+};
+$('usb').onclick = async () => {
+  if (!navigator.requestMIDIAccess) return toast('This browser has no MIDI access. Use Chrome or Edge on a computer or Android phone.');
+  try {
+    let acc, sysex = true;
+    try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch { sysex = false; acc = await navigator.requestMIDIAccess(); }
+    const pickPort = m => { const l = [...m.values()].filter(p => p.state === 'connected' && !/through/i.test(p.name)); return l.find(p => /tup|ts-?01|tp-?01|xinghai|sam57/i.test(p.name)) || l[0]; };
+    const i = pickPort(acc.inputs), o = pickPort(acc.outputs);
+    if (!i) return toast('No USB keyboard found. Use a cable that carries data, not a charge-only one.');
+    i.onmidimessage = e => onMidi([...e.data]);
+    acc.onstatechange = e => { if (e.port.id === i.id && e.port.state === 'disconnected') disconnected('Keyboard unplugged'); };
+    connected(msg => { if (o && (sysex || msg[0] !== 0xf0)) try { o.send(msg); } catch {} }, i.name, 'usb', () => { i.onmidimessage = null; acc.onstatechange = null; });
+    if (!o) toast('Connected, but this keyboard does not accept messages over USB, so lights will not work. Try Bluetooth.');
+  } catch (e) { toast('USB MIDI failed: ' + e.message); }
+};
+function onMidi(m) {
+  const st = m[0] & 0xf0;
+  if (st === 0x90 && m[2]) keyDown(m[1], true);
+  else if (st === 0x80 || st === 0x90) keyUp(m[1]);
+  else { const h = C.parseHello(m); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. It understands the light commands.`; }
+}
+// Only differences are sent, so Bluetooth is not flooded.
+const shown = new Map();
+function showLights(want) {
+  for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.MSG.light(p + lightShift, 0)); shown.delete(p); }
+  for (const [p, c] of want) if (shown.get(p) !== c) { send(C.MSG.light(p + lightShift, c)); shown.set(p, c); }
+}
+function lightsOff() { shown.clear(); send(C.MSG.allOff()); }
+let sweepId = 0;
+async function sweep() {
+  const id = ++sweepId;
+  for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
+  if (id === sweepId) lightsOff();
+}
+const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
+$('t1').onclick = needKb(() => { sweepId++; showLights(new Map([[60, C.COLOR.green]])); });
+$('t2').onclick = needKb(sweep);
+$('t3').onclick = needKb(() => { sweepId++; lightsOff(); });
+$('shift').value = lightShift; $('shift').onchange = e => { lightsOff(); lightShift = +e.target.value; store.set('shift', lightShift); };
+for (const k of ['sound', 'theme', 'effect']) $(k).onchange = e => { if (e.target.value !== '') needKb(() => send(C.MSG[k](+e.target.value)))(); };
+$('vol').onchange = e => needKb(() => send(C.MSG.volume(+e.target.value)))();
+let learn = null;
+const showRange = () => $('range').textContent = `${C.noteName(lo)} to ${C.noteName(hi)}`;
+showRange();
+$('learn').onclick = () => { learn = []; $('log').textContent = 'Press the lowest key, then the highest key.'; };
+
+// ---------- playing keys ----------
+const held = new Set();
+function keyDown(p, fromKb) {
+  held.add(p);
+  if (learn) {
+    learn.push(p);
+    if (learn.length === 2) {
+      const [a, b] = learn.sort((x, y) => x - y); learn = null;
+      if (b - a < 11) $('log').textContent = 'That is less than one octave. Press “Set key range” to try again.';
+      else { lo = a; hi = b; store.set('lo', lo); store.set('hi', hi); showRange(); $('log').textContent = 'Key range saved.'; }
+    }
+  } else if (!$('home').hidden) $('log').textContent = `You pressed ${C.noteName(p)}`;
+  if (!fromKb) blip(p, 0.5, 0.2);
+  if (game && running) game.press(p, songT, wall());
+}
+const keyUp = p => held.delete(p);
+const PC = 'awsedftgyhujkolp';
+addEventListener('keydown', e => {
+  if ($('play').hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /SELECT|INPUT/.test(e.target.tagName)) return;
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $(running ? 'pause' : 'go').click(); return; }
+  const i = PC.indexOf(e.key.toLowerCase()); if (i >= 0) keyDown(60 + i);
+});
+addEventListener('keyup', e => { const i = PC.indexOf(e.key.toLowerCase()); if (i >= 0) keyUp(60 + i); });
+
+// ---------- sound ----------
+let ac; const audioCtx = () => { ac ||= new (window.AudioContext || webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; };
+function blip(p, d, vol, drum) {
+  const a = audioCtx(), t = a.currentTime, g = a.createGain(), o = a.createOscillator();
+  o.type = 'triangle'; o.frequency.value = drum ? 90 : 440 * 2 ** ((p - 69) / 12);
+  const len = drum ? 0.08 : Math.min(d, 4);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.02 + len * 0.7); g.gain.linearRampToValueAtTime(0, t + 0.05 + len);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.1 + len);
+}
+async function mix(files, names) { // several stems -> one WAV, so speed changes keep pitch and stems cannot drift
+  if (names.length === 1) return new Blob([await files.get(names[0])()]);
+  const a = audioCtx(); let L = new Float32Array(0), R = L;
+  const grow = (x, n) => { if (x.length >= n) return x; const y = new Float32Array(n); y.set(x); return y; };
+  let ok = 0;
+  for (const n of names) {
+    let buf; try { buf = await a.decodeAudioData((await files.get(n)()).slice().buffer); } catch { continue; }
+    ok++; L = grow(L, buf.length); R = grow(R, buf.length);
+    const l = buf.getChannelData(0), r = buf.numberOfChannels > 1 ? buf.getChannelData(1) : l;
+    for (let i = 0; i < l.length; i++) { L[i] += l[i]; R[i] += r[i]; }
+  }
+  if (!ok) throw new Error('This browser cannot play the audio in this song');
+  let peak = 1; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+  const n = L.length, b = new ArrayBuffer(44 + n * 4), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+  const s = new Int16Array(b, 44); for (let i = 0; i < n; i++) { s[2 * i] = L[i] / peak * 32767; s[2 * i + 1] = R[i] / peak * 32767; }
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+// ---------- library ----------
+const lib = C.STARTERS.map(s => ({ title: s.title, artist: s.artist, kind: 'melody', song: s }));
+const bytes = f => async () => new Uint8Array(await f.arrayBuffer());
+const KIND = { melody: 'Sung melody', piano: 'Piano notes', fret: 'Rhythm only' };
+function draw() {
+  const q = $('find').value.toLowerCase(), real = $('realOnly').checked;
+  const list = lib.filter(s => (!real || s.kind !== 'fret') && `${s.title} ${s.artist}`.toLowerCase().includes(q));
+  $('songs').replaceChildren(...list.slice(0, 400).map(s => {
+    const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small'), k = document.createElement('span');
+    t.className = 't'; n.textContent = s.title; a.textContent = s.artist || 'Unknown artist'; k.className = 'k ' + s.kind; k.textContent = KIND[s.kind];
+    t.append(n, a); b.append(t, k); b.onclick = () => openSong(s); li.append(b); return li;
+  }));
+  if (!list.length) { const li = document.createElement('li'); li.textContent = 'No songs match.'; li.style.padding = '14px 6px'; $('songs').append(li); }
+  else if (list.length > 400) { const li = document.createElement('li'); li.textContent = `Showing 400 of ${list.length}. Search to narrow it down.`; $('songs').append(li); }
+}
+$('find').oninput = $('realOnly').onchange = draw;
+async function addFiles(fileList) {
+  const dirs = new Map(), jobs = [];
+  for (const f of fileList) { const path = f.webkitRelativePath || f.name, d = path.slice(0, path.lastIndexOf('/') + 1); (dirs.get(d) || dirs.set(d, []).get(d)).push(f); }
+  for (const [d, fs] of dirs) {
+    const notes = fs.find(f => /^notes\.(mid|chart)$/i.test(f.name));
+    if (notes) jobs.push({ name: d.split('/').at(-2) || 'Song', open: async () => ({ meta: {}, files: new Map(fs.map(f => [f.name.toLowerCase(), bytes(f)])) }) });
+    for (const f of fs) {
+      const name = f.name.replace(/\.[^.]+$/, '');
+      if (/\.sng$/i.test(f.name)) jobs.push({ name, open: () => C.openSng(async (a, b) => new Uint8Array(await f.slice(a, b).arrayBuffer()), f.size) });
+      else if (f !== notes && /\.(midi?|chart)$/i.test(f.name) && !(notes && /^notes\./i.test(f.name))) jobs.push({ name, open: async () => ({ meta: {}, files: new Map([[f.name.toLowerCase(), bytes(f)]]) }) });
+    }
+  }
+  if (!jobs.length) return toast('No songs found there. Look for .sng files, .mid files, or folders with notes.chart or notes.mid.');
+  let done = 0, bad = 0, why = '';
+  for (const j of jobs) {
+    try {
+      const s = await C.loadNotes(...await j.open().then(o => [o.files, o.meta, j.name]));
+      const kind = ['melody', 'piano', 'fret'].find(k => s.parts.some(p => p.kind === k));
+      if (!lib.some(x => x.title === s.title && x.artist === s.artist && x.charter === s.charter)) lib.push({ title: s.title, artist: s.artist, charter: s.charter, kind, open: j.open, name: j.name });
+    } catch (e) { bad++; why = `${j.name}: ${e.message}`; }
+    if (++done % 20 === 0) { $('scan').textContent = `Reading ${done} of ${jobs.length}…`; draw(); await new Promise(r => setTimeout(r)); }
+  }
+  lib.sort((a, b) => !!b.song - !!a.song || a.title.localeCompare(b.title));
+  $('scan').textContent = `${done - bad} read` + (bad ? `, ${bad} skipped (last: ${why})` : ''); draw();
+}
+for (const id of ['dir', 'files']) $(id).onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
+draw();
+
+// ---------- playing a song ----------
+let song = null, part = null, game = null, notes = [], audio = null, audioURL = null, back = [], backI = 0, running = false, finished = false, songT = 0, last = 0, length = 0, openId = 0;
+async function openSong(e) {
+  const id = ++openId; audioCtx(); toast('Loading ' + e.title + '…');
+  try {
+    let files = null, s = e.song;
+    if (!s) { const o = await e.open(); files = o.files; s = await C.loadNotes(o.files, o.meta, e.name); }
+    if (id !== openId) return;
+    song = s; song.files = files;
+    $('karaokeL').hidden = !s.audio.some(n => n.startsWith('vocals')) || s.audio.length < 2; $('karaoke').checked = false;
+    $('part').replaceChildren(...s.parts.map((p, i) => new Option(p.name, i)));
+    const best = ['melody', 'piano', 'fret'].map(k => s.parts.findIndex(p => p.kind === k)).find(i => i >= 0);
+    $('part').value = best;
+    await loadAudio(); if (id !== openId) return;
+    sweepId++; $('home').hidden = true; $('play').hidden = false; $('toast').hidden = true;
+    $('title').textContent = s.artist ? `${s.title}, ${s.artist}` : s.title;
+    setup(); size();
+  } catch (err) { if (id === openId) toast('Could not open this song: ' + err.message); }
+}
+async function loadAudio() {
+  if (audio) audio.pause(); if (audioURL) URL.revokeObjectURL(audioURL); audio = audioURL = null;
+  if (!song.files || !song.audio.length) return;
+  const names = song.audio.filter(n => !($('karaoke').checked && n.startsWith('vocals')));
+  audioURL = URL.createObjectURL(await mix(song.files, names));
+  const a = new Audio(audioURL); a.preservesPitch = true;
+  await new Promise((ok, no) => { a.oncanplay = ok; a.onerror = () => no(new Error('this browser cannot play its audio')); });
+  audio = a;
+}
+function setup() { // new part, option or restart
+  pause(); part = song.parts[+$('part').value];
+  const off = +$('sync').value / 1000;
+  notes = C.fitToRange(part.notes, lo, hi).map(n => ({ ...n, t: n.t + off }));
+  game = new C.Game(notes, { wait: $('wait').checked, single: $('single').checked, ahead: $('ahead').checked });
+  back = audio ? [] : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, drum: b.ch === 9 })));
+  if ($('guide').checked) back = back.concat(notes.map(n => ({ ...n, tune: true })));
+  back.sort((a, b) => a.t - b.t); backI = 0;
+  length = Math.max(audio && isFinite(audio.duration) ? audio.duration : 0, ...game.groups.map(g => g.t + 1), 1);
+  songT = -2; finished = false; if (audio) audio.currentTime = 0;
+  over('Ready?', part.kind === 'fret' ? 'This song only has guitar-style buttons, so the five colours become C, D, E, F and G. The rhythm is right, but the notes will not match the tune. Turn your keyboard volume down.'
+    : game.groups.length ? 'Blue is the next key. Green means press it now.' : 'None of these notes fit your key range. Set the range again on the Songs page.', 'Start');
+}
+function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go').textContent = b; $('over').hidden = false; }
+function start() {
+  if (finished) setup();
+  audioCtx(); if (audio) audio.playbackRate = +$('speed').value;
+  if ($('effect').value !== '') send(C.MSG.effect(0));
+  sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('go').blur(); requestAnimationFrame(frame);
+}
+function pause() { running = false; document.body.classList.remove('live'); if (audio) audio.pause(); showLights(new Map()); }
+$('go').onclick = start;
+$('pause').onclick = () => { if (running) { pause(); over('Paused', '', 'Continue'); } else if (!finished) start(); };
+$('again').onclick = () => { setup(); start(); };
+$('back').onclick = () => { openId++; pause(); if ($('effect').value !== '') send(C.MSG.effect(+$('effect').value)); $('play').hidden = true; $('home').hidden = false; };
+for (const id of ['part', 'wait', 'single', 'ahead', 'guide']) $(id).onchange = setup;
+$('speed').onchange = () => { if (audio) audio.playbackRate = +$('speed').value; };
+$('sync').oninput = () => $('syncV').textContent = $('sync').value + ' ms'; $('sync').onchange = setup;
+$('karaoke').onchange = async () => { pause(); over('Loading…', '', 'Start'); $('go').disabled = true; try { await loadAudio(); } catch (e) { toast(e.message); } $('go').disabled = false; setup(); };
+$('seek').onchange = () => {
+  if (finished) setup();
+  songT = $('seek').value / 1000 * length;
+  const opts = { wait: game.wait, single: $('single').checked, ahead: game.ahead };
+  game = new C.Game(notes.filter(n => n.t >= songT), opts); backI = back.findIndex(n => n.t >= songT); if (backI < 0) backI = back.length;
+  if (audio) audio.currentTime = Math.min(songT, audio.duration || songT); showLights(new Map()); render();
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) $('pause').click(); });
+addEventListener('pagehide', () => send(C.MSG.allOff()));
+
+function frame() {
+  if (!running) return;
+  const now = wall(), rate = +$('speed').value, dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const lim = game.limit(), stuck = songT >= lim;
+  if (stuck) { if (audio && !audio.paused) audio.pause(); }
+  else {
+    songT = Math.min(lim, songT + dt * rate);
+    if (audio && songT >= 0 && !audio.ended) {
+      if (audio.paused) { if (Math.abs(audio.currentTime - songT) > 0.12) audio.currentTime = songT; audio.play().catch(() => {}); }
+      else { const err = audio.currentTime - songT; songT = Math.min(lim, songT + (Math.abs(err) > 0.2 ? err : err * 0.08)); }
+    }
+  }
+  while (backI < back.length && back[backI].t <= songT) { const n = back[backI++]; if (songT - n.t < 0.3) blip(n.pitch, n.d / rate, n.tune ? 0.14 : 0.05, n.drum); }
+  game.update(songT); showLights(game.lights(songT, now)); render();
+  if (songT >= length || (game.done && !audio && songT > game.groups.at(-1)?.t + 1.2)) return finish();
+  requestAnimationFrame(frame);
+}
+function finish() {
+  pause(); finished = true;
+  over(`${Math.round(game.accuracy() * 100)}% accurate`, `${game.hits} of ${game.total} notes, ${game.wrong} wrong keys, best streak ${game.best}, score ${game.score}.`, 'Play again');
+  if (kb.out) sweep().then(() => { if (finished && $('effect').value !== '') send(C.MSG.effect(+$('effect').value)); });
+}
+
+// ---------- drawing ----------
+const cv = $('cv'), g = cv.getContext('2d'); let W = 0, H = 0;
+function size() { const r = $('stage').getBoundingClientRect(), d = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); if (game) render(); }
+new ResizeObserver(size).observe($('stage'));
+const black = p => [1, 3, 6, 8, 10].includes(p % 12);
+function keys() {
+  const whites = []; for (let p = lo; p <= hi; p++) if (!black(p)) whites.push(p);
+  const w = W / whites.length, m = new Map(); let i = 0;
+  for (let p = lo; p <= hi; p++) if (black(p)) m.set(p, { x: Math.max(0, i * w - w * 0.3), w: w * 0.6, b: true }); else m.set(p, { x: i++ * w, w });
+  return m;
+}
+const HUE = { 1: '#ff6b63', 2: '#4fd68a', 3: '#5aa2ff', 5: '#b98cff' };
+function render() {
+  if (!W || !game) return;
+  const K = keys(), kh = Math.min(150, H * 0.34), y0 = H - kh, pps = (y0) / 3.2, lit = running ? game.lights(songT, wall()) : new Map();
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = '#2a2633'; g.lineWidth = 1; for (const [p, k] of K) if (p % 12 === 0) { g.beginPath(); g.moveTo(k.x + .5, 0); g.lineTo(k.x + .5, y0); g.stroke(); }
+  g.textAlign = 'center';
+  for (const grp of game.groups) {
+    const y = y0 - (grp.t - songT) * pps; if (y < -20) break;
+    for (const n of grp.notes) {
+      const k = K.get(n.pitch), h = Math.max(14, n.d * pps - 3); if (!k || y - h > y0 || (n.state === 1 && y > y0)) continue;
+      g.fillStyle = n.state === 1 ? '#3a5b49' : n.state === 2 ? '#51343a' : grp === game.next ? (lit.get(n.pitch) === 2 ? HUE[2] : HUE[3]) : k.b ? '#7d72a0' : '#a79cc9';
+      g.beginPath(); g.roundRect(k.x + 1.5, y - h, k.w - 3, Math.min(h, y0 - y + h), 4); g.fill();
+      if (k.w > 17 && y < y0 + 2) { g.fillStyle = '#17151c'; g.font = '600 12px system-ui'; g.fillText(C.noteName(n.pitch).replace(/-?\d/, ''), k.x + k.w / 2, y - 4); }
+    }
+  }
+  for (const pass of [false, true]) for (const [p, k] of K) if (!!k.b === pass) {
+    g.fillStyle = HUE[lit.get(p)] || (held.has(p) ? '#ffc45c' : k.b ? '#1d1a24' : '#f1edf6');
+    g.beginPath(); g.roundRect(k.x + .5, y0, k.w - 1, k.b ? kh * 0.6 : kh, [0, 0, 5, 5]); g.fill();
+    if (k.b) { g.strokeStyle = '#000'; g.stroke(); }
+    else if (k.w > 15 && (p % 12 === 0 || lit.has(p))) { g.fillStyle = '#4b4558'; g.font = '12px system-ui'; g.fillText(C.noteName(p), k.x + k.w / 2, H - 8); }
+  }
+  $('stats').textContent = `${game.score} points, streak ${game.streak}`;
+  const mm = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+  $('time').textContent = `${mm(songT)} / ${mm(length)}`; if (document.activeElement !== $('seek') || running) $('seek').value = Math.max(0, songT / length * 1000);
+  lyrics();
+}
+let lineKey = '';
+function lyrics() {
+  const L = song.lyrics, t = songT - +$('sync').value / 1000; $('lyrics').hidden = !L.length; if (!L.length) return;
+  let i = L.findIndex(l => l.end > t); if (i < 0) i = L.length - 1;
+  const n = L[i].words.filter(w => w.t <= t + 0.03).length, key = song.title + i + '/' + n; if (key === lineKey) return; lineKey = key;
+  $('line').replaceChildren(...L[i].words.map((w, j) => { const s = document.createElement('span'); s.textContent = w.text + (w.join ? '' : ' '); if (j < n) s.className = 'sung'; return s; }));
+  $('after').textContent = L[i + 1] ? L[i + 1].words.map(w => w.text + (w.join ? '' : ' ')).join('') : '';
+}
+const ptr = new Map();
+cv.onpointerdown = e => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, kh = Math.min(150, H * 0.34); if (y < H - kh) return;
+  const hit = [...keys()].filter(([, k]) => x >= k.x && x < k.x + k.w && (!k.b || y < H - kh * 0.4)).sort((a, b) => !!b[1].b - !!a[1].b)[0];
+  if (hit) { ptr.set(e.pointerId, hit[0]); keyDown(hit[0]); }
+};
+addEventListener('pointerup', e => { keyUp(ptr.get(e.pointerId)); ptr.delete(e.pointerId); }); addEventListener('pointercancel', e => { keyUp(ptr.get(e.pointerId)); ptr.delete(e.pointerId); });
+if (!navigator.bluetooth && !navigator.requestMIDIAccess) $('status').textContent = 'This browser cannot reach the keyboard. Use Chrome on a computer or Android, or Bluefy on iPhone.';

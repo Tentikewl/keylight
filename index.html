@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keylight</title>
+<style>
+:root{--bg:#17151c;--panel:#221f2a;--line:#3a3547;--ink:#f3eff8;--dim:#aaa2b8;--next:#5aa2ff;--now:#4fd68a;--bad:#ff6b63;--warm:#ffc45c}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+button,select,.pick{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer;min-height:42px}
+button:hover,.pick:hover{border-color:var(--dim)}button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--warm);border-color:var(--warm);color:#241a05;font-weight:650}
+:focus-visible{outline:2px solid var(--next);outline-offset:2px}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:19px;margin:0 auto 0 0}
+#status{color:var(--dim);font-size:14px}#status.on{color:var(--now)}
+main{flex:1;min-height:0;overflow:auto}
+#home{max-width:1080px;margin:0 auto;padding:22px 16px 40px;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:28px}
+h2{font-size:17px;margin:0 0 10px}p{margin:0 0 12px;color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.pick{display:inline-flex;align-items:center}.pick:focus-within{outline:2px solid var(--next);outline-offset:2px}.pick input{position:absolute;opacity:0;width:1px;height:1px}
+#find{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px;flex:1;min-width:140px;min-height:42px}
+#songs{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+#songs button{width:100%;display:flex;gap:12px;align-items:center;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 6px}
+#songs button:hover{background:var(--panel)}#songs b{font-weight:600;display:block}#songs small{color:var(--dim)}
+#songs .t{flex:1;min-width:0;overflow-wrap:anywhere}#songs .k{font-size:13px;color:var(--now);white-space:nowrap}#songs .k.fret{color:var(--dim)}
+aside section{background:var(--panel);border-radius:12px;padding:16px;margin-bottom:16px}
+aside label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:15px}
+aside select,aside button{background:var(--bg)}aside select{max-width:180px}
+#log{font:13px/1.5 ui-monospace,monospace;color:var(--dim);min-height:20px;overflow-wrap:anywhere}
+#play{height:100%;display:flex;flex-direction:column}
+.bar{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding:8px 16px}
+.bar label{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--dim)}.bar select{max-width:230px}
+#title{font-weight:600;margin-right:auto}#stats{font-variant-numeric:tabular-nums;font-size:15px}
+#lyrics{text-align:center;padding:4px 16px 8px;min-height:74px}
+#line{font-size:clamp(20px,3.4vw,32px);font-weight:600;color:var(--dim)}#line .sung{color:var(--warm)}#after{color:var(--dim);font-size:16px;opacity:.75}
+#stage{flex:1;min-height:0;position:relative}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#over{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:#17151ce0;gap:10px;padding:16px}#over h2{font-size:26px;margin:0}#over p{margin:0;max-width:46ch}
+#seek{flex:1;min-width:120px;accent-color:var(--warm)}input[type=range]{accent-color:var(--warm)}input[type=checkbox]{width:18px;height:18px;accent-color:var(--warm)}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#17151c;padding:10px 16px;border-radius:8px;max-width:90vw;z-index:5}
+@media(max-height:560px){body:not(.live) #play{height:auto}body:not(.live) #stage{flex:none;height:230px}body.live header,body.live .opts,body.live .top{display:none}body.live #lyrics{min-height:0;padding:2px 12px 4px}body.live #line{font-size:20px}body.live #after{display:none}body.live .bar{padding:3px 12px}}
+@media(max-width:820px){#home{grid-template-columns:minmax(0,1fr)}}
+</style></head><body>
+<header><h1>Keylight</h1><span id="status" role="status">Keyboard not connected</span>
+<button id="ble">Connect by Bluetooth</button><button id="usb">Connect by USB</button><button id="drop" hidden>Disconnect</button></header>
+<main>
+<div id="home">
+ <div>
+  <h2>Songs</h2>
+  <p>Add Clone Hero, YARG or Rock Band-style songs, or ordinary MIDI files. They stay on this device.</p>
+  <div class="row"><label class="pick">Add a songs folder<input id="dir" type="file" webkitdirectory multiple></label>
+  <label class="pick">Add song files<input id="files" type="file" multiple accept=".sng,.mid,.midi,.chart,.ini,.ogg,.opus,.mp3,.wav,.m4a"></label>
+  <input id="find" type="search" placeholder="Search songs" aria-label="Search songs"></div>
+  <div class="row"><label><input id="realOnly" type="checkbox"> Only songs with real piano notes</label><span id="scan"></span></div>
+  <ul id="songs"></ul>
+ </div>
+ <aside>
+  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green.</p>
+   <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button></div>
+   <label>Lights are off by <select id="shift"><option value="0">nothing</option><option value="12">1 octave too low</option><option value="24">2 octaves too low</option><option value="-12">1 octave too high</option><option value="-24">2 octaves too high</option></select></label>
+   <div id="log">Keys you press will show here.</div></section>
+  <section><h2>Your keyboard</h2>
+   <label><span id="range"></span><button id="learn">Set key range</button></label>
+   <label>Sound <select id="sound"><option value="">Leave as is</option><option value="0">Grand piano</option><option value="4">Electric piano</option><option value="16">Organ</option><option value="25">Steel guitar</option><option value="48">Strings</option><option value="81">Synth lead</option><option value="11">Vibraphone</option></select></label>
+   <label>Light theme <select id="theme"><option value="">Leave as is</option><option value="1">Nebula</option><option value="2">Soda mint</option><option value="3">Lemon fizz</option><option value="4">Honey glow</option><option value="5">Neon party</option><option value="6">Rainbow</option><option value="7">Cyberpunk</option></select></label>
+   <label>Idle effect <select id="effect"><option value="">Leave as is</option><option value="0">None</option><option value="1">Breathing</option><option value="2">Ripple</option><option value="3">Comet</option><option value="4">Spread</option></select></label>
+   <label>Volume <input id="vol" type="range" min="0" max="20" value="10"></label></section>
+ </aside>
+</div>
+<div id="play" hidden>
+ <div class="bar top"><button id="back">Songs</button><span id="title"></span><span id="stats"></span></div>
+ <div class="bar opts"><label>Play <select id="part"></select></label>
+  <label>Speed <select id="speed"><option value="0.5">50%</option><option value="0.7">70%</option><option value="0.85">85%</option><option value="1" selected>100%</option></select></label>
+  <label><input id="wait" type="checkbox" checked> Wait for me</label><label><input id="single" type="checkbox"> One note at a time</label>
+  <label><input id="ahead" type="checkbox"> Light two ahead</label><label id="karaokeL"><input id="karaoke" type="checkbox"> Remove singer</label>
+  <label><input id="guide" type="checkbox"> Hear the tune</label>
+  <label>Sync <input id="sync" type="range" min="-400" max="400" step="10" value="0"><span id="syncV">0 ms</span></label></div>
+ <div id="lyrics"><div id="line"></div><div id="after"></div></div>
+ <div id="stage"><canvas id="cv"></canvas><div id="over"><h2 id="oh"></h2><p id="op"></p><button class="main" id="go">Start</button></div></div>
+ <div class="bar"><button id="pause">Pause</button><button id="again">Restart</button><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in song"><span id="time"></span></div>
+</div>
+</main><div id="toast" role="alert" hidden></div>
+<script>// Song parsing, MIDI framing and game rules. No DOM here, so it can be tested in Node.
+(function (root) {
+'use strict';
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteName = p => NOTE_NAMES[p % 12] + (Math.floor(p / 12) - 1);
+const text = b => {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
+  catch { return new TextDecoder('windows-1252').decode(b); }
+};
+const stripTags = s => (s || '').replace(/<[^>]*>/g, '').trim();
+
+// ---------- timing ----------
+function tempoMap(ppq, tempos) { // tempos: [{tick, us}] microseconds per quarter note
+  const list = [...tempos].sort((a, b) => a.tick - b.tick);
+  if (!list.length || list[0].tick > 0) list.unshift({ tick: 0, us: 500000 });
+  let sec = 0;
+  const pts = list.map((p, i) => {
+    if (i) sec += (p.tick - list[i - 1].tick) * list[i - 1].us / 1e6 / ppq;
+    return { tick: p.tick, us: p.us, sec };
+  });
+  return tick => {
+    let lo = 0, hi = pts.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m].tick <= tick) lo = m; else hi = m - 1; }
+    return pts[lo].sec + (tick - pts[lo].tick) * pts[lo].us / 1e6 / ppq;
+  };
+}
+
+// ---------- standard MIDI file ----------
+function parseMidi(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tag = o => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length < 14 || tag(0) !== 'MThd') throw new Error('This is not a MIDI file');
+  const ppq = dv.getUint16(12);
+  if (ppq & 0x8000) throw new Error('This MIDI file uses SMPTE timing, which is not supported');
+  let pos = 8 + dv.getUint32(4);
+  const tracks = [], tempos = [];
+  while (pos + 8 <= b.length) {
+    const id = tag(pos), end = Math.min(b.length, pos + 8 + dv.getUint32(pos + 4));
+    let p = pos + 8; pos = end;
+    if (id !== 'MTrk') continue;
+    const vlq = () => { let v = 0, c; do { c = b[p++]; v = v * 128 + (c & 127); } while (c & 128 && p < end); return v; };
+    const tr = { name: '', notes: [], texts: [] }, open = new Map();
+    let tick = 0, run = 0;
+    const close = (key, at) => {
+      const q = open.get(key);
+      if (q && q.length) { const n = q.shift(); n.end = at; }
+    };
+    while (p < end) {
+      tick += vlq();
+      let st = b[p];
+      if (st & 128) p++; else st = run;
+      if (st === 0xff) {
+        const type = b[p++], len = vlq(), data = b.subarray(p, p + len); p += len;
+        if (type === 0x51) tempos.push({ tick, us: data[0] << 16 | data[1] << 8 | data[2] });
+        else if (type === 3 && !tr.name) tr.name = text(data).trim();
+        else if (type === 5 || type === 1) tr.texts.push({ tick, text: text(data), lyric: type === 5 });
+        else if (type === 0x2f) break;
+      } else if (st === 0xf0 || st === 0xf7) { const len = vlq(); p += len; }
+      else {
+        run = st;
+        const hi = st & 0xf0, ch = st & 15, d1 = b[p++], d2 = hi === 0xc0 || hi === 0xd0 ? 0 : b[p++];
+        const key = ch * 128 + d1;
+        if (hi === 0x90 && d2) {
+          const n = { tick, end: tick, pitch: d1, ch };
+          tr.notes.push(n); (open.get(key) || open.set(key, []).get(key)).push(n);
+        } else if (hi === 0x80 || hi === 0x90) close(key, tick);
+      }
+    }
+    for (const q of open.values()) for (const n of q) n.end = tick;
+    tracks.push(tr);
+  }
+  return { ppq, tracks, toSec: tempoMap(ppq, tempos) };
+}
+
+// ---------- lyrics ----------
+// Rock Band markers: "-" and "=" join syllables, "+" slides, "#" and "^" are unpitched, "$" hides, "%" range split.
+function cleanSyllable(raw) {
+  const s = stripTags(raw.replace(/[\r\n]/g, ''));
+  const slide = /^\+/.test(s);
+  const unpitched = /[#^*]/.test(s);
+  let t = s.replace(/[+#^*%$/\\"]/g, '').replace(/_/g, ' ').replace(/§/g, '‿').trim();
+  const join = /[-=]$/.test(t);
+  if (join) t = t.replace(/-$/, '').replace(/=$/, '-');
+  return { text: t, join, slide, unpitched };
+}
+function makeLines(words, phrases) {
+  const lines = [];
+  if (phrases && phrases.length) {
+    for (const p of phrases) {
+      const w = words.filter(x => x.t >= p.t - 0.01 && x.t < p.end - 0.001);
+      if (w.length) lines.push({ t: p.t, end: p.end, words: w });
+    }
+    if (lines.length) return lines;
+  }
+  let cur = null;
+  for (const w of words) {
+    const prev = cur && cur.words[cur.words.length - 1];
+    if (!cur || w.newLine || (!prev.join && (w.t - prev.t > 2 || cur.words.length >= 10))) lines.push(cur = { t: w.t, end: w.t, words: [] });
+    cur.words.push(w); cur.end = w.t + 2;
+  }
+  return lines;
+}
+
+// ---------- parts ----------
+const FRET_KEYS = [60, 62, 64, 65, 67]; // green..orange become C D E F G
+const secNotes = (notes, toSec, pitch) => notes.map(n => {
+  const t = toSec(n.tick);
+  return { t, d: Math.max(0.05, toSec(n.end) - t), pitch: pitch ? pitch(n) : n.pitch };
+}).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+
+function fromHarmonix(mid) {
+  const parts = []; let lyrics = [];
+  const get = n => mid.tracks.find(t => t.name.toUpperCase() === n);
+  const vocals = [['PART VOCALS', 'Vocal melody'], ['HARM1', 'Harmony 1'], ['HARM2', 'Harmony 2'], ['HARM3', 'Harmony 3']];
+  for (const [id, name] of vocals) {
+    const tr = get(id); if (!tr) continue;
+    const syl = new Map();
+    for (const x of tr.texts) if (!/^\s*\[/.test(x.text)) syl.set(x.tick, cleanSyllable(x.text));
+    const sung = tr.notes.filter(n => n.pitch >= 36 && n.pitch <= 84 && !(syl.get(n.tick) || {}).unpitched);
+    // Charts without real pitch put every syllable on one note; that is no melody.
+    if (sung.length > 4 && new Set(sung.map(n => n.pitch)).size > 2)
+      parts.push({ id, name, kind: 'melody', notes: secNotes(sung, mid.toSec) });
+    if (!lyrics.length) {
+      const words = [...syl].filter(([, s]) => s.text && !s.slide).map(([tick, s]) => ({ t: mid.toSec(tick), text: s.text, join: s.join })).sort((a, b) => a.t - b.t);
+      const seen = new Set();
+      const phr = tr.notes.filter(n => (n.pitch === 105 || n.pitch === 106) && !seen.has(n.tick) && seen.add(n.tick))
+        .map(n => ({ t: mid.toSec(n.tick), end: mid.toSec(n.end) })).sort((a, b) => a.t - b.t);
+      lyrics = makeLines(words, phr);
+    }
+  }
+  for (const [s, lab] of [['X', 'Expert'], ['H', 'Hard'], ['M', 'Medium'], ['E', 'Easy']]) {
+    const tr = get('PART REAL_KEYS_' + s);
+    const ns = tr ? tr.notes.filter(n => n.pitch >= 48 && n.pitch <= 72) : [];
+    if (ns.length) parts.push({ id: 'PK' + s, name: `Piano part, ${lab}`, kind: 'piano', notes: secNotes(ns, mid.toSec) });
+  }
+  const frets = [['PART KEYS', 'Keys'], ['PART GUITAR', 'Guitar'], ['T1 GEMS', 'Guitar'], ['PART BASS', 'Bass'], ['PART RHYTHM', 'Rhythm']];
+  for (const [id, inst] of frets) {
+    const tr = get(id); if (!tr) continue;
+    for (const [base, lab] of [[96, 'Expert'], [84, 'Hard'], [72, 'Medium'], [60, 'Easy']]) {
+      const ns = tr.notes.filter(n => n.pitch >= base && n.pitch < base + 5);
+      if (ns.length) parts.push({ id: id + lab, name: `${inst} buttons, ${lab}`, kind: 'fret', notes: secNotes(ns, mid.toSec, n => FRET_KEYS[n.pitch - base]) });
+    }
+  }
+  return { parts, lyrics, backing: [] };
+}
+
+function fromPlainMidi(mid) {
+  const groups = [];
+  mid.tracks.forEach((tr, i) => {
+    const by = new Map();
+    for (const n of tr.notes) (by.get(n.ch) || by.set(n.ch, []).get(n.ch)).push(n);
+    for (const [ch, ns] of by) groups.push({ id: `${i}/${ch}`, ch, name: (tr.name || `Track ${i + 1}`) + (by.size > 1 ? ` (channel ${ch + 1})` : ''), notes: secNotes(ns, mid.toSec) });
+  });
+  const score = g => (/melod|vocal|voice|lead|right|treble/i.test(g.name) ? 1000 : 0) + (/bass|left|drum/i.test(g.name) ? -500 : 0)
+    + g.notes.reduce((s, n) => s + n.pitch, 0) / g.notes.length;
+  const parts = groups.filter(g => g.ch !== 9).sort((a, b) => score(b) - score(a))
+    .map(g => ({ id: g.id, name: g.name, kind: 'piano', notes: g.notes }));
+  const src = mid.tracks.map(t => t.texts.filter(x => x.lyric || (t.name !== x.text && /^[\\/ ]?[\p{L}'’,.!? -]{1,16}$/u.test(x.text))))
+    .sort((a, b) => b.length - a.length)[0] || [];
+  let lyrics = [];
+  if (src.length > 8) {
+    const spaced = src.some(x => /^ | $/.test(x.text.replace(/[\r\n]/g, '')));
+    const words = src.map((x, i) => {
+      const s = cleanSyllable(x.text), nx = src[i + 1];
+      const join = spaced ? !/ $/.test(x.text) && !!nx && !/^[ \\/\r\n]/.test(nx.text) : s.join;
+      return { t: mid.toSec(x.tick), text: s.text, join, newLine: /^[\\/\r\n]/.test(x.text) };
+    }).filter(w => w.text);
+    lyrics = makeLines(words);
+  }
+  return { parts, lyrics, backing: groups };
+}
+
+// ---------- .chart ----------
+function parseChart(str) {
+  const sec = {};
+  for (const m of str.matchAll(/\[([^\]\r\n]+)\]\s*\{([\s\S]*?)\r?\n\s*\}/g)) sec[m[1].trim()] = m[2].split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!sec.Song) throw new Error('This .chart file has no [Song] section');
+  const meta = {};
+  for (const l of sec.Song) { const m = l.match(/^(\w+)\s*=\s*"?(.*?)"?$/); if (m) meta[m[1].toLowerCase()] = m[2]; }
+  const ev = k => (sec[k] || []).map(l => l.match(/^(\d+)\s*=\s*(\w+)\s*(.*)$/)).filter(Boolean).map(m => ({ tick: +m[1], type: m[2], rest: m[3] }));
+  const toSec = tempoMap(+meta.resolution || 192, ev('SyncTrack').filter(e => e.type === 'B').map(e => ({ tick: e.tick, us: 6e10 / +e.rest })));
+  const parts = [];
+  for (const [key, inst] of [['Keyboard', 'Keys'], ['Single', 'Guitar'], ['DoubleBass', 'Bass'], ['DoubleRhythm', 'Rhythm']])
+    for (const lab of ['Expert', 'Hard', 'Medium', 'Easy']) {
+      const ns = ev(lab + key).filter(e => e.type === 'N').map(e => { const [f, len] = e.rest.split(/\s+/).map(Number); return { tick: e.tick, end: e.tick + len, pitch: f }; }).filter(n => n.pitch < 5);
+      if (ns.length) parts.push({ id: lab + key, name: `${inst} buttons, ${lab}`, kind: 'fret', notes: secNotes(ns, toSec, n => FRET_KEYS[n.pitch]) });
+    }
+  const words = [], phrases = [];
+  for (const e of ev('Events')) {
+    const s = e.rest.replace(/^"|"$/g, ''), t = toSec(e.tick), open = phrases[phrases.length - 1];
+    if (/^phrase_start/.test(s)) { if (open && open.end === Infinity) open.end = t; phrases.push({ t, end: Infinity }); }
+    else if (/^phrase_end/.test(s)) { if (open) open.end = t; }
+    else if (/^lyric /.test(s)) { const c = cleanSyllable(s.slice(6)); if (c.text) words.push({ t, text: c.text, join: c.join }); }
+  }
+  return { parts, lyrics: makeLines(words, phrases), backing: [], meta };
+}
+
+function parseIni(str) {
+  const o = {};
+  for (const l of str.split(/\r?\n/)) { const m = l.match(/^\s*([^=;[]+?)\s*=\s*(.*?)\s*$/); if (m) o[m[1].toLowerCase()] = m[2]; }
+  return o;
+}
+
+// ---------- .sng container. read(from, to) returns bytes, so big files are never loaded whole. ----------
+async function openSng(read, size) {
+  let b = await read(0, Math.min(size, 65536));
+  if (text(b.subarray(0, 6)) !== 'SNGPKG') throw new Error('This is not a .sng song');
+  const need = async n => { if (n > size) throw new Error('This .sng file is damaged'); if (n > b.length) b = await read(0, Math.min(size, n + 65536)); };
+  const dv = () => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const u64 = o => Number(dv().getBigUint64(o, true));
+  const mask = b.slice(10, 26);
+  let p = 26;
+  const metaEnd = p + 8 + u64(p); await need(metaEnd + 16);
+  const count = u64(p + 8); p += 16;
+  const meta = {};
+  const str = () => { const n = dv().getInt32(p, true); p += 4; const s = text(b.subarray(p, p + n)); p += n; return s; };
+  for (let i = 0; i < count; i++) { const k = str(); meta[k.toLowerCase()] = str(); }
+  p = metaEnd;
+  await need(p + 8 + u64(p));
+  const n = u64(p + 8); p += 16;
+  const files = new Map();
+  for (let i = 0; i < n; i++) {
+    const l = b[p++], name = text(b.subarray(p, p + l)); p += l;
+    const len = u64(p), off = u64(p + 8); p += 16;
+    if (off + len > size) throw new Error('This .sng file is damaged');
+    files.set(name.toLowerCase(), async () => {
+      const d = (await read(off, off + len)).slice();
+      for (let j = 0; j < d.length; j++) d[j] ^= mask[j & 15] ^ (j & 255);
+      return d;
+    });
+  }
+  return { meta, files };
+}
+
+// files: Map(lowercase name -> async () => bytes)
+const AUDIO = /\.(ogg|opus|mp3|wav|m4a|flac)$/;
+async function loadNotes(files, meta, fallbackTitle) {
+  if (files.has('song.ini')) meta = { ...parseIni(text(await files.get('song.ini')())), ...meta };
+  let r;
+  const names = [...files.keys()], midName = files.has('notes.mid') ? 'notes.mid' : names.find(n => /\.midi?$/.test(n)), chartName = names.find(n => /\.chart$/.test(n));
+  if (midName) {
+    const mid = parseMidi(await files.get(midName)());
+    r = mid.tracks.some(t => /^(PART |HARM\d|T1 GEMS)/i.test(t.name)) ? fromHarmonix(mid) : fromPlainMidi(mid);
+  } else if (chartName) r = parseChart(text(await files.get(chartName)()));
+  else throw new Error('No notes file found');
+  meta = { ...(r.meta || {}), ...meta };
+  const shift = meta.delay !== undefined ? (+meta.delay || 0) / 1000 : (+meta.offset || 0);
+  if (shift) {
+    for (const g of new Set([...r.parts, ...r.backing])) for (const n of g.notes) n.t += r.backing.includes(g) ? 0 : shift;
+    for (const l of r.lyrics) { l.t += shift; l.end += shift; for (const w of l.words) w.t += shift; }
+  }
+  if (!r.parts.length) throw new Error('No playable notes found');
+  return {
+    title: stripTags(meta.name) || fallbackTitle, artist: stripTags(meta.artist), charter: stripTags(meta.charter || meta.frets),
+    parts: r.parts, lyrics: r.lyrics, backing: r.backing,
+    audio: names.filter(n => AUDIO.test(n) && !/^(preview|crowd)/.test(n)),
+  };
+}
+
+// ---------- keyboard range ----------
+function fitToRange(notes, lo, hi) { // move by whole octaves, then fold whatever still sticks out
+  let best = 0, bestIn = -1;
+  for (const s of [0, 12, -12, 24, -24, 36, -36]) {
+    const n = notes.filter(x => x.pitch + s >= lo && x.pitch + s <= hi).length;
+    if (n > bestIn) { bestIn = n; best = s; }
+  }
+  return notes.map(x => {
+    let p = x.pitch + best;
+    while (p > hi && p - 12 >= lo) p -= 12;
+    while (p < lo && p + 12 <= hi) p += 12;
+    return { ...x, pitch: p };
+  }).filter(x => x.pitch >= lo && x.pitch <= hi);
+}
+
+function groupNotes(notes, single) { // chords: starts within 30 ms belong together
+  const gs = [];
+  for (const n of [...notes].sort((a, b) => a.t - b.t)) {
+    const g = gs[gs.length - 1];
+    if (g && n.t - g.t < 0.03) { if (!g.notes.some(x => x.pitch === n.pitch)) g.notes.push({ ...n, state: 0 }); }
+    else gs.push({ t: n.t, notes: [{ ...n, state: 0 }] });
+  }
+  if (single) for (const g of gs) g.notes = [g.notes.reduce((a, b) => b.pitch > a.pitch ? b : a)];
+  return gs;
+}
+
+// ---------- game ----------
+const COLOR = { off: 0, red: 1, green: 2, blue: 3, yellow: 4, purple: 5, cyan: 6, white: 7 };
+class Game {
+  constructor(notes, { wait = true, single = false, ahead = false, win = 0.18 } = {}) {
+    this.groups = groupNotes(notes, single);
+    Object.assign(this, { wait, ahead, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map() });
+    this.total = this.groups.reduce((s, g) => s + g.notes.length, 0);
+  }
+  get next() { return this.groups[this.idx]; }
+  get done() { return this.idx >= this.groups.length; }
+  // Latest moment the song may reach. In wait mode it stops at the next unplayed note.
+  limit() { return this.wait && this.next ? this.next.t : Infinity; }
+  update(t) {
+    while (this.next) {
+      const g = this.next;
+      if (g.notes.every(n => n.state === 1)) { this.idx++; continue; }
+      if (this.wait || t <= g.t + this.win) break;
+      for (const n of g.notes) if (!n.state) { n.state = 2; this.misses++; this.streak = 0; }
+      this.idx++;
+    }
+  }
+  press(pitch, t, wall) {
+    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 0.4 : this.win); i++) {
+      if (this.wait && i > this.idx) break; // wait mode is strictly in order
+      const n = this.groups[i].notes.find(n => n.pitch === pitch && !n.state);
+      if (!n) continue;
+      n.state = 1; this.hits++; this.streak++; this.best = Math.max(this.best, this.streak);
+      this.score += 50 * Math.min(4, 1 + Math.floor(this.streak / 10));
+      this.dark.set(pitch, wall + 90); // brief dark gap, so a repeated key visibly lights again
+      this.update(t);
+      return true;
+    }
+    this.wrong++; this.streak = 0; this.flash.set(pitch, wall + 220);
+    return false;
+  }
+  lights(t, wall) { // Map(pitch -> colour) that the keyboard should show now
+    const m = new Map();
+    const second = this.ahead && this.groups[this.idx + 1];
+    if (second) for (const n of second.notes) if (!n.state) m.set(n.pitch, COLOR.purple);
+    if (this.next) for (const n of this.next.notes) if (!n.state) m.set(n.pitch, this.next.t - t <= 0.2 ? COLOR.green : COLOR.blue);
+    for (const [p, until] of this.dark) if (wall < until) m.delete(p); else this.dark.delete(p);
+    for (const [p, until] of this.flash) if (wall < until) { if (!m.has(p)) m.set(p, COLOR.red); } else this.flash.delete(p);
+    return m;
+  }
+  accuracy() { const n = this.hits + this.misses + this.wrong; return n ? this.hits / n : 0; }
+}
+
+// ---------- keyboard messages (as documented for the TuPTuP TP-01) ----------
+const cmd = (major, minor, value, flow = 0) => [0xf0, 0, major, minor, flow, 0, value & 127, 0xf7];
+const MSG = {
+  light: (p, c) => c ? [0xa1, p & 127, c] : [0xa0, p & 127, 0],
+  allOff: () => [0xa0, 0, 0],
+  hello: () => cmd(0x5e, 1, 1, 0x11),
+  theme: v => cmd(1, 1, v), effect: v => cmd(1, 2, v), volume: v => cmd(2, 1, v), sound: v => cmd(2, 2, v),
+};
+function parseHello(m) {
+  if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
+  const d = m.slice(5, 15);
+  return { firmware: `${d[6]}.${d[7]}.${d[8]}`, battery: d[9] };
+}
+function blePackets(msg, ms, max = 20) {
+  const h = 0x80 | (ms >> 7 & 63), ts = 0x80 | (ms & 127);
+  if (msg[0] !== 0xf0) return [Uint8Array.from([h, ts, ...msg])];
+  const out = []; let rest = [...msg];
+  if (rest.length + 3 <= max) return [Uint8Array.from([h, ts, ...rest.slice(0, -1), ts, 0xf7])];
+  out.push(Uint8Array.from([h, ts, ...rest.splice(0, max - 2)]));
+  while (rest.length > max - 2) out.push(Uint8Array.from([h, ...rest.splice(0, max - 1)]));
+  out.push(Uint8Array.from([h, ...rest.slice(0, -1), ts, 0xf7]));
+  return out;
+}
+class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
+  constructor(cb) { this.cb = cb; this.run = 0; this.sys = null; }
+  push(b) {
+    if (!b.length || !(b[0] & 128)) return;
+    let i = 1, data = [];
+    const need = s => (s & 0xf0) === 0xc0 || (s & 0xf0) === 0xd0 ? 1 : 2;
+    while (i < b.length) {
+      if (b[i] & 128) { // timestamp, maybe followed by a status byte
+        i++;
+        if (i >= b.length) break;
+        if (b[i] & 128) {
+          const s = b[i++];
+          if (s >= 0xf8) continue;
+          if (s === 0xf0) this.sys = [0xf0];
+          else if (s === 0xf7) { if (this.sys) this.cb([...this.sys, 0xf7]); this.sys = null; }
+          else { this.sys = null; this.run = s < 0xf0 ? s : 0; }
+          data = [];
+        }
+        continue;
+      }
+      const v = b[i++];
+      if (this.sys) { this.sys.push(v); continue; }
+      if (!this.run) continue;
+      data.push(v);
+      if (data.length === need(this.run)) { this.cb([this.run, ...data]); data = []; }
+    }
+  }
+}
+
+// ---------- public-domain starter songs ----------
+function tune(title, artist, bpm, score, chords) {
+  const beat = 60 / bpm, notes = [], words = []; let b = 0;
+  const lines = score.trim().split('\n').map(line => {
+    const start = b * beat, ws = [];
+    for (const tok of line.trim().split(/\s+/)) {
+      const [n, len, syl] = tok.split(':');
+      if (n !== 'r') {
+        const m = n.match(/^([A-G])(#?)(\d)$/), pitch = NOTE_NAMES.indexOf(m[1] + m[2]) + 12 * (+m[3] + 1);
+        notes.push({ t: b * beat, d: len * beat * 0.9, pitch });
+        if (syl) ws.push({ t: b * beat, text: syl.replace(/-$/, ''), join: /-$/.test(syl) });
+      }
+      b += +len;
+    }
+    return { t: start, end: b * beat, words: ws };
+  });
+  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53] }, back = [];
+  let c = 0;
+  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
+  const parts = [{ id: 'melody', name: 'Melody', kind: 'melody', notes }];
+  return { title, artist, parts, lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: back }].map((g, i) => i ? g : { ...g, ch: 0 }) };
+}
+const STARTERS = [
+  tune('Twinkle, Twinkle, Little Star', 'Traditional', 90, `
+C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
+F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.
+G4:1:Up G4:1:a- F4:1:bove F4:1:the E4:1:world E4:1:so D4:2:high,
+G4:1:like G4:1:a F4:1:dia- F4:1:mond E4:1:in E4:1:the D4:2:sky.
+C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
+F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.`,
+  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2'),
+  tune('Joyful, Joyful (Ode to Joy)', 'Beethoven, words by Henry van Dyke', 108, `
+E4:1:Joy- E4:1:ful, F4:1:joy- G4:1:ful, G4:1:we F4:1:a- E4:1:dore D4:1:Thee,
+C4:1:God C4:1:of D4:1:glo- E4:1:ry, E4:1.5:Lord D4:0.5:of D4:2:love;
+E4:1:Hearts E4:1:un- F4:1:fold G4:1:like G4:1:flowers F4:1:be- E4:1:fore D4:1:Thee,
+C4:1:open- C4:1:ing D4:1:to E4:1:the D4:1.5:sun C4:0.5:a- C4:2:bove.`,
+  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2'),
+  tune('Happy Birthday', 'Traditional', 100, `
+G4:0.75:Hap- G4:0.25:py A4:1:birth- G4:1:day C5:1:to B4:2:you,
+G4:0.75:hap- G4:0.25:py A4:1:birth- G4:1:day D5:1:to C5:2:you,
+G4:0.75:hap- G4:0.25:py G5:1:birth- E5:1:day C5:1:dear B4:1:ev- A4:1:eryone,
+F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
+  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
+];
+
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
+if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>'use strict';
+const C = window.Core, $ = id => document.getElementById(id), wall = () => performance.now();
+let toastT; const toast = s => { $('toast').textContent = s; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 5000); };
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('kl.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('kl.' + k, JSON.stringify(v)); } catch {} } };
+let lo = store.get('lo', 48), hi = store.get('hi', 84), lightShift = store.get('shift', 0);
+
+// ---------- keyboard connection ----------
+const kb = { out: null, kind: '', close: null };
+let queue = Promise.resolve();
+function send(msg) { if (kb.out) kb.out(msg); }
+function connected(out, name, kind, close) {
+  kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
+  $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
+  $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
+  send(C.MSG.hello()); send(C.MSG.allOff());
+}
+function disconnected(why) {
+  kb.out = kb.close = null; shown.clear();
+  $('status').textContent = why || 'Keyboard not connected'; $('status').className = '';
+  $('ble').hidden = $('usb').hidden = false; $('drop').hidden = true;
+}
+$('drop').onclick = () => { send(C.MSG.allOff()); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
+const SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
+$('ble').onclick = async () => {
+  if (!navigator.bluetooth) return toast('This browser has no Bluetooth access. Use Chrome on a computer or Android phone, or Bluefy on iPhone.');
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'Tu' }, { namePrefix: 'TS' }, { namePrefix: 'TP' }], optionalServices: [SVC] });
+    $('status').textContent = 'Connecting…';
+    const ch = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+    const dec = new C.BleDecoder(onMidi);
+    ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; dec.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); });
+    await ch.startNotifications();
+    // Some browsers (Bluefy on iPhone) may only have the older writeValue, or no properties list.
+    const quick = !ch.properties || ch.properties.writeWithoutResponse !== false;
+    const write = p => quick && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(p) : ch.writeValueWithResponse && !quick ? ch.writeValueWithResponse(p) : ch.writeValue(p);
+    dev.addEventListener('gattserverdisconnected', () => disconnected('Keyboard disconnected'), { once: true });
+    connected(msg => { for (const p of C.blePackets(msg, Math.floor(wall()) & 8191)) queue = queue.then(() => write(p)).catch(() => {}); },
+      dev.name || 'keyboard', 'ble', () => dev.gatt.disconnect());
+  } catch (e) { disconnected(); if (e.name !== 'NotFoundError') toast('Bluetooth failed: ' + e.message + '. Close the TuPTuP app on every phone nearby and try again.'); }
+};
+$('usb').onclick = async () => {
+  if (!navigator.requestMIDIAccess) return toast('This browser has no MIDI access. Use Chrome or Edge on a computer or Android phone.');
+  try {
+    let acc, sysex = true;
+    try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch { sysex = false; acc = await navigator.requestMIDIAccess(); }
+    const pickPort = m => { const l = [...m.values()].filter(p => p.state === 'connected' && !/through/i.test(p.name)); return l.find(p => /tup|ts-?01|tp-?01|xinghai|sam57/i.test(p.name)) || l[0]; };
+    const i = pickPort(acc.inputs), o = pickPort(acc.outputs);
+    if (!i) return toast('No USB keyboard found. Use a cable that carries data, not a charge-only one.');
+    i.onmidimessage = e => onMidi([...e.data]);
+    acc.onstatechange = e => { if (e.port.id === i.id && e.port.state === 'disconnected') disconnected('Keyboard unplugged'); };
+    connected(msg => { if (o && (sysex || msg[0] !== 0xf0)) try { o.send(msg); } catch {} }, i.name, 'usb', () => { i.onmidimessage = null; acc.onstatechange = null; });
+    if (!o) toast('Connected, but this keyboard does not accept messages over USB, so lights will not work. Try Bluetooth.');
+  } catch (e) { toast('USB MIDI failed: ' + e.message); }
+};
+function onMidi(m) {
+  const st = m[0] & 0xf0;
+  if (st === 0x90 && m[2]) keyDown(m[1], true);
+  else if (st === 0x80 || st === 0x90) keyUp(m[1]);
+  else { const h = C.parseHello(m); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. It understands the light commands.`; }
+}
+// Only differences are sent, so Bluetooth is not flooded.
+const shown = new Map();
+function showLights(want) {
+  for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.MSG.light(p + lightShift, 0)); shown.delete(p); }
+  for (const [p, c] of want) if (shown.get(p) !== c) { send(C.MSG.light(p + lightShift, c)); shown.set(p, c); }
+}
+function lightsOff() { shown.clear(); send(C.MSG.allOff()); }
+let sweepId = 0;
+async function sweep() {
+  const id = ++sweepId;
+  for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
+  if (id === sweepId) lightsOff();
+}
+const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
+$('t1').onclick = needKb(() => { sweepId++; showLights(new Map([[60, C.COLOR.green]])); });
+$('t2').onclick = needKb(sweep);
+$('t3').onclick = needKb(() => { sweepId++; lightsOff(); });
+$('shift').value = lightShift; $('shift').onchange = e => { lightsOff(); lightShift = +e.target.value; store.set('shift', lightShift); };
+for (const k of ['sound', 'theme', 'effect']) $(k).onchange = e => { if (e.target.value !== '') needKb(() => send(C.MSG[k](+e.target.value)))(); };
+$('vol').onchange = e => needKb(() => send(C.MSG.volume(+e.target.value)))();
+let learn = null;
+const showRange = () => $('range').textContent = `${C.noteName(lo)} to ${C.noteName(hi)}`;
+showRange();
+$('learn').onclick = () => { learn = []; $('log').textContent = 'Press the lowest key, then the highest key.'; };
+
+// ---------- playing keys ----------
+const held = new Set();
+function keyDown(p, fromKb) {
+  held.add(p);
+  if (learn) {
+    learn.push(p);
+    if (learn.length === 2) {
+      const [a, b] = learn.sort((x, y) => x - y); learn = null;
+      if (b - a < 11) $('log').textContent = 'That is less than one octave. Press “Set key range” to try again.';
+      else { lo = a; hi = b; store.set('lo', lo); store.set('hi', hi); showRange(); $('log').textContent = 'Key range saved.'; }
+    }
+  } else if (!$('home').hidden) $('log').textContent = `You pressed ${C.noteName(p)}`;
+  if (!fromKb) blip(p, 0.5, 0.2);
+  if (game && running) game.press(p, songT, wall());
+}
+const keyUp = p => held.delete(p);
+const PC = 'awsedftgyhujkolp';
+addEventListener('keydown', e => {
+  if ($('play').hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /SELECT|INPUT/.test(e.target.tagName)) return;
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $(running ? 'pause' : 'go').click(); return; }
+  const i = PC.indexOf(e.key.toLowerCase()); if (i >= 0) keyDown(60 + i);
+});
+addEventListener('keyup', e => { const i = PC.indexOf(e.key.toLowerCase()); if (i >= 0) keyUp(60 + i); });
+
+// ---------- sound ----------
+let ac; const audioCtx = () => { ac ||= new (window.AudioContext || webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; };
+function blip(p, d, vol, drum) {
+  const a = audioCtx(), t = a.currentTime, g = a.createGain(), o = a.createOscillator();
+  o.type = 'triangle'; o.frequency.value = drum ? 90 : 440 * 2 ** ((p - 69) / 12);
+  const len = drum ? 0.08 : Math.min(d, 4);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.02 + len * 0.7); g.gain.linearRampToValueAtTime(0, t + 0.05 + len);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.1 + len);
+}
+async function mix(files, names) { // several stems -> one WAV, so speed changes keep pitch and stems cannot drift
+  if (names.length === 1) return new Blob([await files.get(names[0])()]);
+  const a = audioCtx(); let L = new Float32Array(0), R = L;
+  const grow = (x, n) => { if (x.length >= n) return x; const y = new Float32Array(n); y.set(x); return y; };
+  let ok = 0;
+  for (const n of names) {
+    let buf; try { buf = await a.decodeAudioData((await files.get(n)()).slice().buffer); } catch { continue; }
+    ok++; L = grow(L, buf.length); R = grow(R, buf.length);
+    const l = buf.getChannelData(0), r = buf.numberOfChannels > 1 ? buf.getChannelData(1) : l;
+    for (let i = 0; i < l.length; i++) { L[i] += l[i]; R[i] += r[i]; }
+  }
+  if (!ok) throw new Error('This browser cannot play the audio in this song');
+  let peak = 1; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+  const n = L.length, b = new ArrayBuffer(44 + n * 4), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+  const s = new Int16Array(b, 44); for (let i = 0; i < n; i++) { s[2 * i] = L[i] / peak * 32767; s[2 * i + 1] = R[i] / peak * 32767; }
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+// ---------- library ----------
+const lib = C.STARTERS.map(s => ({ title: s.title, artist: s.artist, kind: 'melody', song: s }));
+const bytes = f => async () => new Uint8Array(await f.arrayBuffer());
+const KIND = { melody: 'Sung melody', piano: 'Piano notes', fret: 'Rhythm only' };
+function draw() {
+  const q = $('find').value.toLowerCase(), real = $('realOnly').checked;
+  const list = lib.filter(s => (!real || s.kind !== 'fret') && `${s.title} ${s.artist}`.toLowerCase().includes(q));
+  $('songs').replaceChildren(...list.slice(0, 400).map(s => {
+    const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('span'), n = document.createElement('b'), a = document.createElement('small'), k = document.createElement('span');
+    t.className = 't'; n.textContent = s.title; a.textContent = s.artist || 'Unknown artist'; k.className = 'k ' + s.kind; k.textContent = KIND[s.kind];
+    t.append(n, a); b.append(t, k); b.onclick = () => openSong(s); li.append(b); return li;
+  }));
+  if (!list.length) { const li = document.createElement('li'); li.textContent = 'No songs match.'; li.style.padding = '14px 6px'; $('songs').append(li); }
+  else if (list.length > 400) { const li = document.createElement('li'); li.textContent = `Showing 400 of ${list.length}. Search to narrow it down.`; $('songs').append(li); }
+}
+$('find').oninput = $('realOnly').onchange = draw;
+async function addFiles(fileList) {
+  const dirs = new Map(), jobs = [];
+  for (const f of fileList) { const path = f.webkitRelativePath || f.name, d = path.slice(0, path.lastIndexOf('/') + 1); (dirs.get(d) || dirs.set(d, []).get(d)).push(f); }
+  for (const [d, fs] of dirs) {
+    const notes = fs.find(f => /^notes\.(mid|chart)$/i.test(f.name));
+    if (notes) jobs.push({ name: d.split('/').at(-2) || 'Song', open: async () => ({ meta: {}, files: new Map(fs.map(f => [f.name.toLowerCase(), bytes(f)])) }) });
+    for (const f of fs) {
+      const name = f.name.replace(/\.[^.]+$/, '');
+      if (/\.sng$/i.test(f.name)) jobs.push({ name, open: () => C.openSng(async (a, b) => new Uint8Array(await f.slice(a, b).arrayBuffer()), f.size) });
+      else if (f !== notes && /\.(midi?|chart)$/i.test(f.name) && !(notes && /^notes\./i.test(f.name))) jobs.push({ name, open: async () => ({ meta: {}, files: new Map([[f.name.toLowerCase(), bytes(f)]]) }) });
+    }
+  }
+  if (!jobs.length) return toast('No songs found there. Look for .sng files, .mid files, or folders with notes.chart or notes.mid.');
+  let done = 0, bad = 0, why = '';
+  for (const j of jobs) {
+    try {
+      const s = await C.loadNotes(...await j.open().then(o => [o.files, o.meta, j.name]));
+      const kind = ['melody', 'piano', 'fret'].find(k => s.parts.some(p => p.kind === k));
+      if (!lib.some(x => x.title === s.title && x.artist === s.artist && x.charter === s.charter)) lib.push({ title: s.title, artist: s.artist, charter: s.charter, kind, open: j.open, name: j.name });
+    } catch (e) { bad++; why = `${j.name}: ${e.message}`; }
+    if (++done % 20 === 0) { $('scan').textContent = `Reading ${done} of ${jobs.length}…`; draw(); await new Promise(r => setTimeout(r)); }
+  }
+  lib.sort((a, b) => !!b.song - !!a.song || a.title.localeCompare(b.title));
+  $('scan').textContent = `${done - bad} read` + (bad ? `, ${bad} skipped (last: ${why})` : ''); draw();
+}
+for (const id of ['dir', 'files']) $(id).onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
+draw();
+
+// ---------- playing a song ----------
+let song = null, part = null, game = null, notes = [], audio = null, audioURL = null, back = [], backI = 0, running = false, finished = false, songT = 0, last = 0, length = 0, openId = 0;
+async function openSong(e) {
+  const id = ++openId; audioCtx(); toast('Loading ' + e.title + '…');
+  try {
+    let files = null, s = e.song;
+    if (!s) { const o = await e.open(); files = o.files; s = await C.loadNotes(o.files, o.meta, e.name); }
+    if (id !== openId) return;
+    song = s; song.files = files;
+    $('karaokeL').hidden = !s.audio.some(n => n.startsWith('vocals')) || s.audio.length < 2; $('karaoke').checked = false;
+    $('part').replaceChildren(...s.parts.map((p, i) => new Option(p.name, i)));
+    const best = ['melody', 'piano', 'fret'].map(k => s.parts.findIndex(p => p.kind === k)).find(i => i >= 0);
+    $('part').value = best;
+    await loadAudio(); if (id !== openId) return;
+    sweepId++; $('home').hidden = true; $('play').hidden = false; $('toast').hidden = true;
+    $('title').textContent = s.artist ? `${s.title}, ${s.artist}` : s.title;
+    setup(); size();
+  } catch (err) { if (id === openId) toast('Could not open this song: ' + err.message); }
+}
+async function loadAudio() {
+  if (audio) audio.pause(); if (audioURL) URL.revokeObjectURL(audioURL); audio = audioURL = null;
+  if (!song.files || !song.audio.length) return;
+  const names = song.audio.filter(n => !($('karaoke').checked && n.startsWith('vocals')));
+  audioURL = URL.createObjectURL(await mix(song.files, names));
+  const a = new Audio(audioURL); a.preservesPitch = true;
+  await new Promise((ok, no) => { a.oncanplay = ok; a.onerror = () => no(new Error('this browser cannot play its audio')); });
+  audio = a;
+}
+function setup() { // new part, option or restart
+  pause(); part = song.parts[+$('part').value];
+  const off = +$('sync').value / 1000;
+  notes = C.fitToRange(part.notes, lo, hi).map(n => ({ ...n, t: n.t + off }));
+  game = new C.Game(notes, { wait: $('wait').checked, single: $('single').checked, ahead: $('ahead').checked });
+  back = audio ? [] : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, drum: b.ch === 9 })));
+  if ($('guide').checked) back = back.concat(notes.map(n => ({ ...n, tune: true })));
+  back.sort((a, b) => a.t - b.t); backI = 0;
+  length = Math.max(audio && isFinite(audio.duration) ? audio.duration : 0, ...game.groups.map(g => g.t + 1), 1);
+  songT = -2; finished = false; if (audio) audio.currentTime = 0;
+  over('Ready?', part.kind === 'fret' ? 'This song only has guitar-style buttons, so the five colours become C, D, E, F and G. The rhythm is right, but the notes will not match the tune. Turn your keyboard volume down.'
+    : game.groups.length ? 'Blue is the next key. Green means press it now.' : 'None of these notes fit your key range. Set the range again on the Songs page.', 'Start');
+}
+function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go').textContent = b; $('over').hidden = false; }
+function start() {
+  if (finished) setup();
+  audioCtx(); if (audio) audio.playbackRate = +$('speed').value;
+  if ($('effect').value !== '') send(C.MSG.effect(0));
+  sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('go').blur(); requestAnimationFrame(frame);
+}
+function pause() { running = false; document.body.classList.remove('live'); if (audio) audio.pause(); showLights(new Map()); }
+$('go').onclick = start;
+$('pause').onclick = () => { if (running) { pause(); over('Paused', '', 'Continue'); } else if (!finished) start(); };
+$('again').onclick = () => { setup(); start(); };
+$('back').onclick = () => { openId++; pause(); if ($('effect').value !== '') send(C.MSG.effect(+$('effect').value)); $('play').hidden = true; $('home').hidden = false; };
+for (const id of ['part', 'wait', 'single', 'ahead', 'guide']) $(id).onchange = setup;
+$('speed').onchange = () => { if (audio) audio.playbackRate = +$('speed').value; };
+$('sync').oninput = () => $('syncV').textContent = $('sync').value + ' ms'; $('sync').onchange = setup;
+$('karaoke').onchange = async () => { pause(); over('Loading…', '', 'Start'); $('go').disabled = true; try { await loadAudio(); } catch (e) { toast(e.message); } $('go').disabled = false; setup(); };
+$('seek').onchange = () => {
+  if (finished) setup();
+  songT = $('seek').value / 1000 * length;
+  const opts = { wait: game.wait, single: $('single').checked, ahead: game.ahead };
+  game = new C.Game(notes.filter(n => n.t >= songT), opts); backI = back.findIndex(n => n.t >= songT); if (backI < 0) backI = back.length;
+  if (audio) audio.currentTime = Math.min(songT, audio.duration || songT); showLights(new Map()); render();
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) $('pause').click(); });
+addEventListener('pagehide', () => send(C.MSG.allOff()));
+
+function frame() {
+  if (!running) return;
+  const now = wall(), rate = +$('speed').value, dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const lim = game.limit(), stuck = songT >= lim;
+  if (stuck) { if (audio && !audio.paused) audio.pause(); }
+  else {
+    songT = Math.min(lim, songT + dt * rate);
+    if (audio && songT >= 0 && !audio.ended) {
+      if (audio.paused) { if (Math.abs(audio.currentTime - songT) > 0.12) audio.currentTime = songT; audio.play().catch(() => {}); }
+      else { const err = audio.currentTime - songT; songT = Math.min(lim, songT + (Math.abs(err) > 0.2 ? err : err * 0.08)); }
+    }
+  }
+  while (backI < back.length && back[backI].t <= songT) { const n = back[backI++]; if (songT - n.t < 0.3) blip(n.pitch, n.d / rate, n.tune ? 0.14 : 0.05, n.drum); }
+  game.update(songT); showLights(game.lights(songT, now)); render();
+  if (songT >= length || (game.done && !audio && songT > game.groups.at(-1)?.t + 1.2)) return finish();
+  requestAnimationFrame(frame);
+}
+function finish() {
+  pause(); finished = true;
+  over(`${Math.round(game.accuracy() * 100)}% accurate`, `${game.hits} of ${game.total} notes, ${game.wrong} wrong keys, best streak ${game.best}, score ${game.score}.`, 'Play again');
+  if (kb.out) sweep().then(() => { if (finished && $('effect').value !== '') send(C.MSG.effect(+$('effect').value)); });
+}
+
+// ---------- drawing ----------
+const cv = $('cv'), g = cv.getContext('2d'); let W = 0, H = 0;
+function size() { const r = $('stage').getBoundingClientRect(), d = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0); if (game) render(); }
+new ResizeObserver(size).observe($('stage'));
+const black = p => [1, 3, 6, 8, 10].includes(p % 12);
+function keys() {
+  const whites = []; for (let p = lo; p <= hi; p++) if (!black(p)) whites.push(p);
+  const w = W / whites.length, m = new Map(); let i = 0;
+  for (let p = lo; p <= hi; p++) if (black(p)) m.set(p, { x: Math.max(0, i * w - w * 0.3), w: w * 0.6, b: true }); else m.set(p, { x: i++ * w, w });
+  return m;
+}
+const HUE = { 1: '#ff6b63', 2: '#4fd68a', 3: '#5aa2ff', 5: '#b98cff' };
+function render() {
+  if (!W || !game) return;
+  const K = keys(), kh = Math.min(150, H * 0.34), y0 = H - kh, pps = (y0) / 3.2, lit = running ? game.lights(songT, wall()) : new Map();
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = '#2a2633'; g.lineWidth = 1; for (const [p, k] of K) if (p % 12 === 0) { g.beginPath(); g.moveTo(k.x + .5, 0); g.lineTo(k.x + .5, y0); g.stroke(); }
+  g.textAlign = 'center';
+  for (const grp of game.groups) {
+    const y = y0 - (grp.t - songT) * pps; if (y < -20) break;
+    for (const n of grp.notes) {
+      const k = K.get(n.pitch), h = Math.max(14, n.d * pps - 3); if (!k || y - h > y0 || (n.state === 1 && y > y0)) continue;
+      g.fillStyle = n.state === 1 ? '#3a5b49' : n.state === 2 ? '#51343a' : grp === game.next ? (lit.get(n.pitch) === 2 ? HUE[2] : HUE[3]) : k.b ? '#7d72a0' : '#a79cc9';
+      g.beginPath(); g.roundRect(k.x + 1.5, y - h, k.w - 3, Math.min(h, y0 - y + h), 4); g.fill();
+      if (k.w > 17 && y < y0 + 2) { g.fillStyle = '#17151c'; g.font = '600 12px system-ui'; g.fillText(C.noteName(n.pitch).replace(/-?\d/, ''), k.x + k.w / 2, y - 4); }
+    }
+  }
+  for (const pass of [false, true]) for (const [p, k] of K) if (!!k.b === pass) {
+    g.fillStyle = HUE[lit.get(p)] || (held.has(p) ? '#ffc45c' : k.b ? '#1d1a24' : '#f1edf6');
+    g.beginPath(); g.roundRect(k.x + .5, y0, k.w - 1, k.b ? kh * 0.6 : kh, [0, 0, 5, 5]); g.fill();
+    if (k.b) { g.strokeStyle = '#000'; g.stroke(); }
+    else if (k.w > 15 && (p % 12 === 0 || lit.has(p))) { g.fillStyle = '#4b4558'; g.font = '12px system-ui'; g.fillText(C.noteName(p), k.x + k.w / 2, H - 8); }
+  }
+  $('stats').textContent = `${game.score} points, streak ${game.streak}`;
+  const mm = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+  $('time').textContent = `${mm(songT)} / ${mm(length)}`; if (document.activeElement !== $('seek') || running) $('seek').value = Math.max(0, songT / length * 1000);
+  lyrics();
+}
+let lineKey = '';
+function lyrics() {
+  const L = song.lyrics, t = songT - +$('sync').value / 1000; $('lyrics').hidden = !L.length; if (!L.length) return;
+  let i = L.findIndex(l => l.end > t); if (i < 0) i = L.length - 1;
+  const n = L[i].words.filter(w => w.t <= t + 0.03).length, key = song.title + i + '/' + n; if (key === lineKey) return; lineKey = key;
+  $('line').replaceChildren(...L[i].words.map((w, j) => { const s = document.createElement('span'); s.textContent = w.text + (w.join ? '' : ' '); if (j < n) s.className = 'sung'; return s; }));
+  $('after').textContent = L[i + 1] ? L[i + 1].words.map(w => w.text + (w.join ? '' : ' ')).join('') : '';
+}
+const ptr = new Map();
+cv.onpointerdown = e => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, kh = Math.min(150, H * 0.34); if (y < H - kh) return;
+  const hit = [...keys()].filter(([, k]) => x >= k.x && x < k.x + k.w && (!k.b || y < H - kh * 0.4)).sort((a, b) => !!b[1].b - !!a[1].b)[0];
+  if (hit) { ptr.set(e.pointerId, hit[0]); keyDown(hit[0]); }
+};
+addEventListener('pointerup', e => { keyUp(ptr.get(e.pointerId)); ptr.delete(e.pointerId); }); addEventListener('pointercancel', e => { keyUp(ptr.get(e.pointerId)); ptr.delete(e.pointerId); });
+if (!navigator.bluetooth && !navigator.requestMIDIAccess) $('status').textContent = 'This browser cannot reach the keyboard. Use Chrome on a computer or Android, or Bluefy on iPhone.';
+</script>
+</body></html>

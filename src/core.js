@@ -1,0 +1,433 @@
+// Song parsing, MIDI framing and game rules. No DOM here, so it can be tested in Node.
+(function (root) {
+'use strict';
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteName = p => NOTE_NAMES[p % 12] + (Math.floor(p / 12) - 1);
+const text = b => {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); }
+  catch { return new TextDecoder('windows-1252').decode(b); }
+};
+const stripTags = s => (s || '').replace(/<[^>]*>/g, '').trim();
+
+// ---------- timing ----------
+function tempoMap(ppq, tempos) { // tempos: [{tick, us}] microseconds per quarter note
+  const list = [...tempos].sort((a, b) => a.tick - b.tick);
+  if (!list.length || list[0].tick > 0) list.unshift({ tick: 0, us: 500000 });
+  let sec = 0;
+  const pts = list.map((p, i) => {
+    if (i) sec += (p.tick - list[i - 1].tick) * list[i - 1].us / 1e6 / ppq;
+    return { tick: p.tick, us: p.us, sec };
+  });
+  return tick => {
+    let lo = 0, hi = pts.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m].tick <= tick) lo = m; else hi = m - 1; }
+    return pts[lo].sec + (tick - pts[lo].tick) * pts[lo].us / 1e6 / ppq;
+  };
+}
+
+// ---------- standard MIDI file ----------
+function parseMidi(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tag = o => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length < 14 || tag(0) !== 'MThd') throw new Error('This is not a MIDI file');
+  const ppq = dv.getUint16(12);
+  if (ppq & 0x8000) throw new Error('This MIDI file uses SMPTE timing, which is not supported');
+  let pos = 8 + dv.getUint32(4);
+  const tracks = [], tempos = [];
+  while (pos + 8 <= b.length) {
+    const id = tag(pos), end = Math.min(b.length, pos + 8 + dv.getUint32(pos + 4));
+    let p = pos + 8; pos = end;
+    if (id !== 'MTrk') continue;
+    const vlq = () => { let v = 0, c; do { c = b[p++]; v = v * 128 + (c & 127); } while (c & 128 && p < end); return v; };
+    const tr = { name: '', notes: [], texts: [] }, open = new Map();
+    let tick = 0, run = 0;
+    const close = (key, at) => {
+      const q = open.get(key);
+      if (q && q.length) { const n = q.shift(); n.end = at; }
+    };
+    while (p < end) {
+      tick += vlq();
+      let st = b[p];
+      if (st & 128) p++; else st = run;
+      if (st === 0xff) {
+        const type = b[p++], len = vlq(), data = b.subarray(p, p + len); p += len;
+        if (type === 0x51) tempos.push({ tick, us: data[0] << 16 | data[1] << 8 | data[2] });
+        else if (type === 3 && !tr.name) tr.name = text(data).trim();
+        else if (type === 5 || type === 1) tr.texts.push({ tick, text: text(data), lyric: type === 5 });
+        else if (type === 0x2f) break;
+      } else if (st === 0xf0 || st === 0xf7) { const len = vlq(); p += len; }
+      else {
+        run = st;
+        const hi = st & 0xf0, ch = st & 15, d1 = b[p++], d2 = hi === 0xc0 || hi === 0xd0 ? 0 : b[p++];
+        const key = ch * 128 + d1;
+        if (hi === 0x90 && d2) {
+          const n = { tick, end: tick, pitch: d1, ch };
+          tr.notes.push(n); (open.get(key) || open.set(key, []).get(key)).push(n);
+        } else if (hi === 0x80 || hi === 0x90) close(key, tick);
+      }
+    }
+    for (const q of open.values()) for (const n of q) n.end = tick;
+    tracks.push(tr);
+  }
+  return { ppq, tracks, toSec: tempoMap(ppq, tempos) };
+}
+
+// ---------- lyrics ----------
+// Rock Band markers: "-" and "=" join syllables, "+" slides, "#" and "^" are unpitched, "$" hides, "%" range split.
+function cleanSyllable(raw) {
+  const s = stripTags(raw.replace(/[\r\n]/g, ''));
+  const slide = /^\+/.test(s);
+  const unpitched = /[#^*]/.test(s);
+  let t = s.replace(/[+#^*%$/\\"]/g, '').replace(/_/g, ' ').replace(/§/g, '‿').trim();
+  const join = /[-=]$/.test(t);
+  if (join) t = t.replace(/-$/, '').replace(/=$/, '-');
+  return { text: t, join, slide, unpitched };
+}
+function makeLines(words, phrases) {
+  const lines = [];
+  if (phrases && phrases.length) {
+    for (const p of phrases) {
+      const w = words.filter(x => x.t >= p.t - 0.01 && x.t < p.end - 0.001);
+      if (w.length) lines.push({ t: p.t, end: p.end, words: w });
+    }
+    if (lines.length) return lines;
+  }
+  let cur = null;
+  for (const w of words) {
+    const prev = cur && cur.words[cur.words.length - 1];
+    if (!cur || w.newLine || (!prev.join && (w.t - prev.t > 2 || cur.words.length >= 10))) lines.push(cur = { t: w.t, end: w.t, words: [] });
+    cur.words.push(w); cur.end = w.t + 2;
+  }
+  return lines;
+}
+
+// ---------- parts ----------
+const FRET_KEYS = [60, 62, 64, 65, 67]; // green..orange become C D E F G
+const secNotes = (notes, toSec, pitch) => notes.map(n => {
+  const t = toSec(n.tick);
+  return { t, d: Math.max(0.05, toSec(n.end) - t), pitch: pitch ? pitch(n) : n.pitch };
+}).sort((a, b) => a.t - b.t || a.pitch - b.pitch);
+
+function fromHarmonix(mid) {
+  const parts = []; let lyrics = [];
+  const get = n => mid.tracks.find(t => t.name.toUpperCase() === n);
+  const vocals = [['PART VOCALS', 'Vocal melody'], ['HARM1', 'Harmony 1'], ['HARM2', 'Harmony 2'], ['HARM3', 'Harmony 3']];
+  for (const [id, name] of vocals) {
+    const tr = get(id); if (!tr) continue;
+    const syl = new Map();
+    for (const x of tr.texts) if (!/^\s*\[/.test(x.text)) syl.set(x.tick, cleanSyllable(x.text));
+    const sung = tr.notes.filter(n => n.pitch >= 36 && n.pitch <= 84 && !(syl.get(n.tick) || {}).unpitched);
+    // Charts without real pitch put every syllable on one note; that is no melody.
+    if (sung.length > 4 && new Set(sung.map(n => n.pitch)).size > 2)
+      parts.push({ id, name, kind: 'melody', notes: secNotes(sung, mid.toSec) });
+    if (!lyrics.length) {
+      const words = [...syl].filter(([, s]) => s.text && !s.slide).map(([tick, s]) => ({ t: mid.toSec(tick), text: s.text, join: s.join })).sort((a, b) => a.t - b.t);
+      const seen = new Set();
+      const phr = tr.notes.filter(n => (n.pitch === 105 || n.pitch === 106) && !seen.has(n.tick) && seen.add(n.tick))
+        .map(n => ({ t: mid.toSec(n.tick), end: mid.toSec(n.end) })).sort((a, b) => a.t - b.t);
+      lyrics = makeLines(words, phr);
+    }
+  }
+  for (const [s, lab] of [['X', 'Expert'], ['H', 'Hard'], ['M', 'Medium'], ['E', 'Easy']]) {
+    const tr = get('PART REAL_KEYS_' + s);
+    const ns = tr ? tr.notes.filter(n => n.pitch >= 48 && n.pitch <= 72) : [];
+    if (ns.length) parts.push({ id: 'PK' + s, name: `Piano part, ${lab}`, kind: 'piano', notes: secNotes(ns, mid.toSec) });
+  }
+  const frets = [['PART KEYS', 'Keys'], ['PART GUITAR', 'Guitar'], ['T1 GEMS', 'Guitar'], ['PART BASS', 'Bass'], ['PART RHYTHM', 'Rhythm']];
+  for (const [id, inst] of frets) {
+    const tr = get(id); if (!tr) continue;
+    for (const [base, lab] of [[96, 'Expert'], [84, 'Hard'], [72, 'Medium'], [60, 'Easy']]) {
+      const ns = tr.notes.filter(n => n.pitch >= base && n.pitch < base + 5);
+      if (ns.length) parts.push({ id: id + lab, name: `${inst} buttons, ${lab}`, kind: 'fret', notes: secNotes(ns, mid.toSec, n => FRET_KEYS[n.pitch - base]) });
+    }
+  }
+  return { parts, lyrics, backing: [] };
+}
+
+function fromPlainMidi(mid) {
+  const groups = [];
+  mid.tracks.forEach((tr, i) => {
+    const by = new Map();
+    for (const n of tr.notes) (by.get(n.ch) || by.set(n.ch, []).get(n.ch)).push(n);
+    for (const [ch, ns] of by) groups.push({ id: `${i}/${ch}`, ch, name: (tr.name || `Track ${i + 1}`) + (by.size > 1 ? ` (channel ${ch + 1})` : ''), notes: secNotes(ns, mid.toSec) });
+  });
+  const score = g => (/melod|vocal|voice|lead|right|treble/i.test(g.name) ? 1000 : 0) + (/bass|left|drum/i.test(g.name) ? -500 : 0)
+    + g.notes.reduce((s, n) => s + n.pitch, 0) / g.notes.length;
+  const parts = groups.filter(g => g.ch !== 9).sort((a, b) => score(b) - score(a))
+    .map(g => ({ id: g.id, name: g.name, kind: 'piano', notes: g.notes }));
+  const src = mid.tracks.map(t => t.texts.filter(x => x.lyric || (t.name !== x.text && /^[\\/ ]?[\p{L}'’,.!? -]{1,16}$/u.test(x.text))))
+    .sort((a, b) => b.length - a.length)[0] || [];
+  let lyrics = [];
+  if (src.length > 8) {
+    const spaced = src.some(x => /^ | $/.test(x.text.replace(/[\r\n]/g, '')));
+    const words = src.map((x, i) => {
+      const s = cleanSyllable(x.text), nx = src[i + 1];
+      const join = spaced ? !/ $/.test(x.text) && !!nx && !/^[ \\/\r\n]/.test(nx.text) : s.join;
+      return { t: mid.toSec(x.tick), text: s.text, join, newLine: /^[\\/\r\n]/.test(x.text) };
+    }).filter(w => w.text);
+    lyrics = makeLines(words);
+  }
+  return { parts, lyrics, backing: groups };
+}
+
+// ---------- .chart ----------
+function parseChart(str) {
+  const sec = {};
+  for (const m of str.matchAll(/\[([^\]\r\n]+)\]\s*\{([\s\S]*?)\r?\n\s*\}/g)) sec[m[1].trim()] = m[2].split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!sec.Song) throw new Error('This .chart file has no [Song] section');
+  const meta = {};
+  for (const l of sec.Song) { const m = l.match(/^(\w+)\s*=\s*"?(.*?)"?$/); if (m) meta[m[1].toLowerCase()] = m[2]; }
+  const ev = k => (sec[k] || []).map(l => l.match(/^(\d+)\s*=\s*(\w+)\s*(.*)$/)).filter(Boolean).map(m => ({ tick: +m[1], type: m[2], rest: m[3] }));
+  const toSec = tempoMap(+meta.resolution || 192, ev('SyncTrack').filter(e => e.type === 'B').map(e => ({ tick: e.tick, us: 6e10 / +e.rest })));
+  const parts = [];
+  for (const [key, inst] of [['Keyboard', 'Keys'], ['Single', 'Guitar'], ['DoubleBass', 'Bass'], ['DoubleRhythm', 'Rhythm']])
+    for (const lab of ['Expert', 'Hard', 'Medium', 'Easy']) {
+      const ns = ev(lab + key).filter(e => e.type === 'N').map(e => { const [f, len] = e.rest.split(/\s+/).map(Number); return { tick: e.tick, end: e.tick + len, pitch: f }; }).filter(n => n.pitch < 5);
+      if (ns.length) parts.push({ id: lab + key, name: `${inst} buttons, ${lab}`, kind: 'fret', notes: secNotes(ns, toSec, n => FRET_KEYS[n.pitch]) });
+    }
+  const words = [], phrases = [];
+  for (const e of ev('Events')) {
+    const s = e.rest.replace(/^"|"$/g, ''), t = toSec(e.tick), open = phrases[phrases.length - 1];
+    if (/^phrase_start/.test(s)) { if (open && open.end === Infinity) open.end = t; phrases.push({ t, end: Infinity }); }
+    else if (/^phrase_end/.test(s)) { if (open) open.end = t; }
+    else if (/^lyric /.test(s)) { const c = cleanSyllable(s.slice(6)); if (c.text) words.push({ t, text: c.text, join: c.join }); }
+  }
+  return { parts, lyrics: makeLines(words, phrases), backing: [], meta };
+}
+
+function parseIni(str) {
+  const o = {};
+  for (const l of str.split(/\r?\n/)) { const m = l.match(/^\s*([^=;[]+?)\s*=\s*(.*?)\s*$/); if (m) o[m[1].toLowerCase()] = m[2]; }
+  return o;
+}
+
+// ---------- .sng container. read(from, to) returns bytes, so big files are never loaded whole. ----------
+async function openSng(read, size) {
+  let b = await read(0, Math.min(size, 65536));
+  if (text(b.subarray(0, 6)) !== 'SNGPKG') throw new Error('This is not a .sng song');
+  const need = async n => { if (n > size) throw new Error('This .sng file is damaged'); if (n > b.length) b = await read(0, Math.min(size, n + 65536)); };
+  const dv = () => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const u64 = o => Number(dv().getBigUint64(o, true));
+  const mask = b.slice(10, 26);
+  let p = 26;
+  const metaEnd = p + 8 + u64(p); await need(metaEnd + 16);
+  const count = u64(p + 8); p += 16;
+  const meta = {};
+  const str = () => { const n = dv().getInt32(p, true); p += 4; const s = text(b.subarray(p, p + n)); p += n; return s; };
+  for (let i = 0; i < count; i++) { const k = str(); meta[k.toLowerCase()] = str(); }
+  p = metaEnd;
+  await need(p + 8 + u64(p));
+  const n = u64(p + 8); p += 16;
+  const files = new Map();
+  for (let i = 0; i < n; i++) {
+    const l = b[p++], name = text(b.subarray(p, p + l)); p += l;
+    const len = u64(p), off = u64(p + 8); p += 16;
+    if (off + len > size) throw new Error('This .sng file is damaged');
+    files.set(name.toLowerCase(), async () => {
+      const d = (await read(off, off + len)).slice();
+      for (let j = 0; j < d.length; j++) d[j] ^= mask[j & 15] ^ (j & 255);
+      return d;
+    });
+  }
+  return { meta, files };
+}
+
+// files: Map(lowercase name -> async () => bytes)
+const AUDIO = /\.(ogg|opus|mp3|wav|m4a|flac)$/;
+async function loadNotes(files, meta, fallbackTitle) {
+  if (files.has('song.ini')) meta = { ...parseIni(text(await files.get('song.ini')())), ...meta };
+  let r;
+  const names = [...files.keys()], midName = files.has('notes.mid') ? 'notes.mid' : names.find(n => /\.midi?$/.test(n)), chartName = names.find(n => /\.chart$/.test(n));
+  if (midName) {
+    const mid = parseMidi(await files.get(midName)());
+    r = mid.tracks.some(t => /^(PART |HARM\d|T1 GEMS)/i.test(t.name)) ? fromHarmonix(mid) : fromPlainMidi(mid);
+  } else if (chartName) r = parseChart(text(await files.get(chartName)()));
+  else throw new Error('No notes file found');
+  meta = { ...(r.meta || {}), ...meta };
+  const shift = meta.delay !== undefined ? (+meta.delay || 0) / 1000 : (+meta.offset || 0);
+  if (shift) {
+    for (const g of new Set([...r.parts, ...r.backing])) for (const n of g.notes) n.t += r.backing.includes(g) ? 0 : shift;
+    for (const l of r.lyrics) { l.t += shift; l.end += shift; for (const w of l.words) w.t += shift; }
+  }
+  if (!r.parts.length) throw new Error('No playable notes found');
+  return {
+    title: stripTags(meta.name) || fallbackTitle, artist: stripTags(meta.artist), charter: stripTags(meta.charter || meta.frets),
+    parts: r.parts, lyrics: r.lyrics, backing: r.backing,
+    audio: names.filter(n => AUDIO.test(n) && !/^(preview|crowd)/.test(n)),
+  };
+}
+
+// ---------- keyboard range ----------
+function fitToRange(notes, lo, hi) { // move by whole octaves, then fold whatever still sticks out
+  let best = 0, bestIn = -1;
+  for (const s of [0, 12, -12, 24, -24, 36, -36]) {
+    const n = notes.filter(x => x.pitch + s >= lo && x.pitch + s <= hi).length;
+    if (n > bestIn) { bestIn = n; best = s; }
+  }
+  return notes.map(x => {
+    let p = x.pitch + best;
+    while (p > hi && p - 12 >= lo) p -= 12;
+    while (p < lo && p + 12 <= hi) p += 12;
+    return { ...x, pitch: p };
+  }).filter(x => x.pitch >= lo && x.pitch <= hi);
+}
+
+function groupNotes(notes, single) { // chords: starts within 30 ms belong together
+  const gs = [];
+  for (const n of [...notes].sort((a, b) => a.t - b.t)) {
+    const g = gs[gs.length - 1];
+    if (g && n.t - g.t < 0.03) { if (!g.notes.some(x => x.pitch === n.pitch)) g.notes.push({ ...n, state: 0 }); }
+    else gs.push({ t: n.t, notes: [{ ...n, state: 0 }] });
+  }
+  if (single) for (const g of gs) g.notes = [g.notes.reduce((a, b) => b.pitch > a.pitch ? b : a)];
+  return gs;
+}
+
+// ---------- game ----------
+const COLOR = { off: 0, red: 1, green: 2, blue: 3, yellow: 4, purple: 5, cyan: 6, white: 7 };
+class Game {
+  constructor(notes, { wait = true, single = false, ahead = false, win = 0.18 } = {}) {
+    this.groups = groupNotes(notes, single);
+    Object.assign(this, { wait, ahead, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map() });
+    this.total = this.groups.reduce((s, g) => s + g.notes.length, 0);
+  }
+  get next() { return this.groups[this.idx]; }
+  get done() { return this.idx >= this.groups.length; }
+  // Latest moment the song may reach. In wait mode it stops at the next unplayed note.
+  limit() { return this.wait && this.next ? this.next.t : Infinity; }
+  update(t) {
+    while (this.next) {
+      const g = this.next;
+      if (g.notes.every(n => n.state === 1)) { this.idx++; continue; }
+      if (this.wait || t <= g.t + this.win) break;
+      for (const n of g.notes) if (!n.state) { n.state = 2; this.misses++; this.streak = 0; }
+      this.idx++;
+    }
+  }
+  press(pitch, t, wall) {
+    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 0.4 : this.win); i++) {
+      if (this.wait && i > this.idx) break; // wait mode is strictly in order
+      const n = this.groups[i].notes.find(n => n.pitch === pitch && !n.state);
+      if (!n) continue;
+      n.state = 1; this.hits++; this.streak++; this.best = Math.max(this.best, this.streak);
+      this.score += 50 * Math.min(4, 1 + Math.floor(this.streak / 10));
+      this.dark.set(pitch, wall + 90); // brief dark gap, so a repeated key visibly lights again
+      this.update(t);
+      return true;
+    }
+    this.wrong++; this.streak = 0; this.flash.set(pitch, wall + 220);
+    return false;
+  }
+  lights(t, wall) { // Map(pitch -> colour) that the keyboard should show now
+    const m = new Map();
+    const second = this.ahead && this.groups[this.idx + 1];
+    if (second) for (const n of second.notes) if (!n.state) m.set(n.pitch, COLOR.purple);
+    if (this.next) for (const n of this.next.notes) if (!n.state) m.set(n.pitch, this.next.t - t <= 0.2 ? COLOR.green : COLOR.blue);
+    for (const [p, until] of this.dark) if (wall < until) m.delete(p); else this.dark.delete(p);
+    for (const [p, until] of this.flash) if (wall < until) { if (!m.has(p)) m.set(p, COLOR.red); } else this.flash.delete(p);
+    return m;
+  }
+  accuracy() { const n = this.hits + this.misses + this.wrong; return n ? this.hits / n : 0; }
+}
+
+// ---------- keyboard messages (as documented for the TuPTuP TP-01) ----------
+const cmd = (major, minor, value, flow = 0) => [0xf0, 0, major, minor, flow, 0, value & 127, 0xf7];
+const MSG = {
+  light: (p, c) => c ? [0xa1, p & 127, c] : [0xa0, p & 127, 0],
+  allOff: () => [0xa0, 0, 0],
+  hello: () => cmd(0x5e, 1, 1, 0x11),
+  theme: v => cmd(1, 1, v), effect: v => cmd(1, 2, v), volume: v => cmd(2, 1, v), sound: v => cmd(2, 2, v),
+};
+function parseHello(m) {
+  if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
+  const d = m.slice(5, 15);
+  return { firmware: `${d[6]}.${d[7]}.${d[8]}`, battery: d[9] };
+}
+function blePackets(msg, ms, max = 20) {
+  const h = 0x80 | (ms >> 7 & 63), ts = 0x80 | (ms & 127);
+  if (msg[0] !== 0xf0) return [Uint8Array.from([h, ts, ...msg])];
+  const out = []; let rest = [...msg];
+  if (rest.length + 3 <= max) return [Uint8Array.from([h, ts, ...rest.slice(0, -1), ts, 0xf7])];
+  out.push(Uint8Array.from([h, ts, ...rest.splice(0, max - 2)]));
+  while (rest.length > max - 2) out.push(Uint8Array.from([h, ...rest.splice(0, max - 1)]));
+  out.push(Uint8Array.from([h, ...rest.slice(0, -1), ts, 0xf7]));
+  return out;
+}
+class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
+  constructor(cb) { this.cb = cb; this.run = 0; this.sys = null; }
+  push(b) {
+    if (!b.length || !(b[0] & 128)) return;
+    let i = 1, data = [];
+    const need = s => (s & 0xf0) === 0xc0 || (s & 0xf0) === 0xd0 ? 1 : 2;
+    while (i < b.length) {
+      if (b[i] & 128) { // timestamp, maybe followed by a status byte
+        i++;
+        if (i >= b.length) break;
+        if (b[i] & 128) {
+          const s = b[i++];
+          if (s >= 0xf8) continue;
+          if (s === 0xf0) this.sys = [0xf0];
+          else if (s === 0xf7) { if (this.sys) this.cb([...this.sys, 0xf7]); this.sys = null; }
+          else { this.sys = null; this.run = s < 0xf0 ? s : 0; }
+          data = [];
+        }
+        continue;
+      }
+      const v = b[i++];
+      if (this.sys) { this.sys.push(v); continue; }
+      if (!this.run) continue;
+      data.push(v);
+      if (data.length === need(this.run)) { this.cb([this.run, ...data]); data = []; }
+    }
+  }
+}
+
+// ---------- public-domain starter songs ----------
+function tune(title, artist, bpm, score, chords) {
+  const beat = 60 / bpm, notes = [], words = []; let b = 0;
+  const lines = score.trim().split('\n').map(line => {
+    const start = b * beat, ws = [];
+    for (const tok of line.trim().split(/\s+/)) {
+      const [n, len, syl] = tok.split(':');
+      if (n !== 'r') {
+        const m = n.match(/^([A-G])(#?)(\d)$/), pitch = NOTE_NAMES.indexOf(m[1] + m[2]) + 12 * (+m[3] + 1);
+        notes.push({ t: b * beat, d: len * beat * 0.9, pitch });
+        if (syl) ws.push({ t: b * beat, text: syl.replace(/-$/, ''), join: /-$/.test(syl) });
+      }
+      b += +len;
+    }
+    return { t: start, end: b * beat, words: ws };
+  });
+  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53] }, back = [];
+  let c = 0;
+  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
+  const parts = [{ id: 'melody', name: 'Melody', kind: 'melody', notes }];
+  return { title, artist, parts, lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: back }].map((g, i) => i ? g : { ...g, ch: 0 }) };
+}
+const STARTERS = [
+  tune('Twinkle, Twinkle, Little Star', 'Traditional', 90, `
+C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
+F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.
+G4:1:Up G4:1:a- F4:1:bove F4:1:the E4:1:world E4:1:so D4:2:high,
+G4:1:like G4:1:a F4:1:dia- F4:1:mond E4:1:in E4:1:the D4:2:sky.
+C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
+F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.`,
+  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2'),
+  tune('Joyful, Joyful (Ode to Joy)', 'Beethoven, words by Henry van Dyke', 108, `
+E4:1:Joy- E4:1:ful, F4:1:joy- G4:1:ful, G4:1:we F4:1:a- E4:1:dore D4:1:Thee,
+C4:1:God C4:1:of D4:1:glo- E4:1:ry, E4:1.5:Lord D4:0.5:of D4:2:love;
+E4:1:Hearts E4:1:un- F4:1:fold G4:1:like G4:1:flowers F4:1:be- E4:1:fore D4:1:Thee,
+C4:1:open- C4:1:ing D4:1:to E4:1:the D4:1.5:sun C4:0.5:a- C4:2:bove.`,
+  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2'),
+  tune('Happy Birthday', 'Traditional', 100, `
+G4:0.75:Hap- G4:0.25:py A4:1:birth- G4:1:day C5:1:to B4:2:you,
+G4:0.75:hap- G4:0.25:py A4:1:birth- G4:1:day D5:1:to C5:2:you,
+G4:0.75:hap- G4:0.25:py G5:1:birth- E5:1:day C5:1:dear B4:1:ev- A4:1:eryone,
+F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
+  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
+];
+
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
+if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
+})(typeof window !== 'undefined' ? window : globalThis);
