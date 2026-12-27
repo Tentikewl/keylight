@@ -57,6 +57,7 @@ body.inplay{overflow:hidden;position:fixed;inset:0}body.inplay header{display:no
 #result{margin:0 0 14px}#final{color:var(--hot);font:850 92px/.9 var(--num);font-stretch:62%;text-transform:uppercase;word-spacing:.09em;font-variant-numeric:tabular-nums}#stars{font-size:22px;letter-spacing:4px;margin-bottom:6px}#record{color:var(--hot2)}
 .levels{display:flex;gap:4px;position:relative;margin-bottom:20px}.levels select{position:absolute;opacity:0;width:2px;height:2px;min-height:0;padding:0;pointer-events:none}
 .levels button{flex:1;border:0;border-radius:0;padding:8px 2px;font:850 24px/1 var(--num);font-stretch:62%;text-transform:uppercase;word-spacing:.09em;color:#f6eddd8c}.levels button[aria-pressed=true]{color:var(--ink);box-shadow:inset 0 -2px var(--hot)}
+.modes{margin-bottom:8px}.modes button{font-size:30px}
 .acts{display:flex;flex-wrap:wrap;gap:4px}#go{flex:1 1 100%;font:850 32px/1 var(--num);font-stretch:62%;text-transform:uppercase;word-spacing:.09em;min-height:60px}.acts button:not(.main){flex:1;border:0;color:#b8aca0}
 details{margin-top:6px}summary{padding:12px 0;color:var(--dim);text-align:center;list-style:none}summary::-webkit-details-marker{display:none}
 .opts label{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:48px;border-top:1px solid #ffffff1c}.opts select{border:0;text-align-last:right;max-width:62%}.check{gap:10px}
@@ -114,14 +115,15 @@ body.live #toast{bottom:auto;top:max(76px,calc(env(safe-area-inset-top) + 68px))
  <div id="over"><div class="card"><h2 id="title"></h2><p id="artist"></p>
   <div id="result" hidden><div id="final"></div><div id="stars"></div><div id="record"></div></div>
   <div id="oh"></div><p id="op"></p>
+  <div class="levels modes" role="group" aria-label="Mode"><input id="wait" type="checkbox" hidden><button type="button" id="practice">Practice</button><button type="button" id="perform">Perform</button></div>
   <div class="levels" role="group" aria-label="Difficulty"><select id="level" tabindex="-1" aria-hidden="true"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="expert">Expert</option></select></div>
   <div class="acts"><button class="main" id="go">Play</button><button id="again">Restart</button><button id="back">Songs</button></div>
   <details><summary>Options</summary>
-   <div class="opts"><label>Which keys count <select id="accept"><option value="any">Any key</option><option value="octave">Right note, any octave</option><option value="exact">Exact key only</option></select></label>
+   <div class="opts"><label>Which keys count <select id="accept"><option value="exact">Only the right key</option><option value="octave">Right note, any octave</option><option value="any">Any key (just rhythm)</option></select></label>
     <label id="partL">Part <select id="part"></select></label>
     <label>Speed <select id="speed"><option value="0.5">50%</option><option value="0.7">70%</option><option value="0.85">85%</option><option value="1" selected>100%</option></select></label>
     <label>The tune <select id="tune"><option value="perform">Drops out if I miss</option><option value="always">Always plays</option><option value="off">Never plays</option></select></label>
-    <label for="wait">Practice: wait for me <input id="wait" type="checkbox"></label><label for="single">One note at a time <input id="single" type="checkbox"></label>
+    <label for="single">One note at a time <input id="single" type="checkbox"></label>
     <label for="ahead">Light two ahead <input id="ahead" type="checkbox"></label><label id="karaokeL">Remove singer <input id="karaoke" type="checkbox"></label></div>
    <div class="pos"><span id="time"></span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in song"></div></details>
  </div></div>
@@ -435,7 +437,7 @@ class Game {
     }
   }
   press(pitch, t, wall) {
-    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 0.4 : this.win); i++) {
+    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 1 : this.win); i++) {
       if (this.wait && i > this.idx) break; // wait mode is strictly in order
       const left = this.groups[i].notes.filter(n => !n.state);
       const n = left.find(n => n.pitch === pitch) || (this.accept !== 'exact' && left.find(n => (n.pitch - pitch) % 12 === 0)) || (this.accept === 'any' && left[0]);
@@ -5576,6 +5578,7 @@ function connected(out, name, kind, close) {
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
   $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
   info.name = `${name} (${kind})`; ctl('hello'); guide(true); ctl('allOff'); showHeard();
+  if (kb.ts && !store.get('routeSet', false)) { $('route').value = 'piano'; store.set('route', 'piano'); store.set('routeSet', true); showSync(); } // the TS01 plays the band itself unless told otherwise
 }
 function disconnected(why) {
   kb.out = kb.close = null; shown.clear();
@@ -5666,6 +5669,7 @@ function showHeard() {
 }
 function onMidi(m) {
   const st = m[0] & 0xf0;
+  if (kb.ts && (m[0] & 15) && st <= 0x90 && playing.has((m[0] & 15) << 8 | m[1])) return; // the band's own note coming back, not a key
   if (st === 0x90 && m[2]) { info.notes++; info.last = m[1]; showHeard(); keyDown(m[1], true); }
   else if (st === 0x80 || st === 0x90) keyUp(m[1]);
   else if (kb.ts) {
@@ -5825,10 +5829,10 @@ function keyDown(p, fromKb) {
   if (!game || !running) { if (!fromKb) blip(p, 0.5, 0.2); return; }
   // Count the time since the last picture was drawn, so slow screens do not hurt your timing.
   const now = wall(), over = game.over(songT), before = game.misses, ok = game.press(p, Math.min(game.limit(), songT + Math.min(0.05, (now - last) / 1000) * rate()), now);
-  if (!ok) { stage.miss(); judge('Miss', 'bad'); duck(true); if (!fromKb) blip(p, 0.12, 0.08); return; }
+  if (!ok) { stage.miss(); judge(game.next && game.next.notes.some(n => !n.state && (n.pitch - p) % 12 === 0) ? 'Right note, wrong octave' : 'Wrong key', 'bad'); duck(true); if (!fromKb) blip(p, 0.12, 0.08); return; }
   const { rating, note } = game.last; stage.hit(note.pitch, rating, game.over(songT)); duck(false);
   judge(note.d >= Stage.HOLD ? 'Hold…' : game.wait ? 'Nice' : rating === 'perfect' ? 'Perfect' : rating === 'great' ? 'Great' : 'Good', rating);
-  if (!audio && $('tune').value === 'perform') sing(note);
+  if (!audio && $('tune').value === 'perform' && !(fromKb && viaPiano() && !$('quiet').checked)) sing(note); // the piano already sounds its own key
   if (!over && game.over(songT)) { stage.boom(); shout('Overdrive'); } else if (game.streak && game.streak % 50 === 0) { stage.boom(); shout(`${game.streak} streak`); }
 }
 const sing = n => { const d = Math.max(0.12, n.d / rate()); if (viaPiano()) pianoNote(3, n.pitch, 100, d); else blip(n.pitch, d, 0.22); };
@@ -5885,12 +5889,38 @@ async function mix(files, names) { // several stems -> one WAV, so speed changes
     for (let i = 0; i < l.length; i++) { L[i] += l[i]; R[i] += r[i]; }
   }
   if (!ok) throw new Error('This browser cannot play the audio in this song');
+  return wav(L, R, a.sampleRate);
+}
+function wav(L, R, rate) {
   let peak = 1; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
   const n = L.length, b = new ArrayBuffer(44 + n * 4), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
   w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
-  v.setUint32(24, a.sampleRate, true); v.setUint32(28, a.sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
   const s = new Int16Array(b, 44); for (let i = 0; i < n; i++) { s[2 * i] = L[i] / peak * 32767; s[2 * i + 1] = R[i] / peak * 32767; }
   return new Blob([b], { type: 'audio/wav' });
+}
+// A slower copy at the same pitch, made before the song starts. Letting the phone stretch the sound live makes it stutter.
+// Short overlapping slices are laid out further apart, each nudged to where it best continues the one before.
+async function stretch(L, R, rate) {
+  const N = 2048, H = N / 2, SEEK = 512, STEP = 4, n = Math.floor(L.length / rate), oL = new Float32Array(n + N), oR = new Float32Array(n + N), win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+  const M = new Float32Array(Math.ceil(L.length / STEP)); for (let i = 0; i < M.length; i++) M[i] = L[i * STEP] + R[i * STEP];
+  let prev = 0, breath = wall();
+  for (let o = 0; o < n; o += H) {
+    const want = Math.round(o * rate); let from = want;
+    if (o) { // compare with what would have followed the last slice
+      const ref = (prev + H) / STEP | 0, base = want / STEP | 0; let best = -Infinity;
+      for (let d = -SEEK / STEP; d <= SEEK / STEP; d++) { const c = base + d; if (c < 0) continue; let sum = 0, e = 1e-6; for (let k = 0; k < H / STEP; k += 2) { const x = M[c + k] || 0; sum += x * (M[ref + k] || 0); e += x * x; } const q = sum / Math.sqrt(e); if (q > best) { best = q; from = c * STEP; } }
+    }
+    for (let k = 0; k < N; k++) { const x = from + k; if (x >= L.length) break; const g = o || k >= H ? win[k] : 1; oL[o + k] += L[x] * g; oR[o + k] += R[x] * g; }
+    prev = from; if (wall() - breath > 40) { await nap(0); breath = wall(); }
+  }
+  return [oL.subarray(0, n), oR.subarray(0, n)];
+}
+let slowCopy = {};
+async function slowed(blob, rate) {
+  if (slowCopy.of === blob && slowCopy.rate === rate) return slowCopy.out;
+  const a = audioCtx(), buf = await a.decodeAudioData(await blob.arrayBuffer()), l = buf.getChannelData(0), x = await stretch(l, buf.numberOfChannels > 1 ? buf.getChannelData(1) : l, rate);
+  slowCopy = { of: blob, rate, out: wav(x[0], x[1], a.sampleRate) }; return slowCopy.out;
 }
 
 // ---------- songs kept on this device ----------
@@ -5988,16 +6018,17 @@ async function openSong(e) {
     song = s; song.files = fl;
     $('karaokeL').hidden = !s.audio.some(n => n.startsWith('vocals')) || s.audio.length < 2; $('karaoke').checked = false;
     $('part').replaceChildren(...s.parts.map((p, i) => new Option(p.name, i))); $('part').value = ['melody', 'piano', 'auto', 'fret'].map(k => s.parts.findIndex(p => p.kind === k)).find(i => i >= 0); $('partL').hidden = s.parts.length < 2;
-    $('wait').checked = store.get(waitKey(), !s.remix && !e.notes);
+    $('wait').checked = store.get('practice', true); showMode();
     await loadAudio(); if (id !== openId) return;
     sweepId++; $('home').hidden = true; $('play').hidden = false; document.body.classList.add('inplay'); $('toast').hidden = true;
     $('title').textContent = s.title; stage.home = false; $('artist').textContent = s.artist || '';
     setup(); size();
   } catch (err) { if (id === openId) toast('Could not open this song: ' + err.message); }
 }
-const waitKey = () => song.remix || song.parts[0].kind === 'auto' ? 'waitFast' : 'wait';
+// Song time and file time differ when a slowed copy is playing.
+let stretched = 1, loadId = 0; const audioAt = () => audio.currentTime * stretched, audioTo = t => { audio.currentTime = Math.max(0, Math.min(t, audioEnd() || t)) / stretched; }, audioEnd = () => isFinite(audio.duration) ? audio.duration * stretched : 0;
 async function loadAudio() {
-  if (audio) audio.pause(); if (audioURL) URL.revokeObjectURL(audioURL); audio = audioURL = leadGain = null;
+  const id = ++loadId; if (audio) audio.pause(); if (audioURL) URL.revokeObjectURL(audioURL); audio = audioURL = leadGain = null;
   let blob;
   if (song.remix) {
     if (viaPiano()) return; // the piano plays the band from notes instead
@@ -6007,7 +6038,9 @@ async function loadAudio() {
     if (!song.files || !song.audio.length) return;
     blob = await mix(song.files, song.audio.filter(n => !($('karaoke').checked && n.startsWith('vocals'))));
   }
-  audioURL = URL.createObjectURL(blob);
+  let k = 1; if (rate() < 1) try { toast('Making the slower version…'); const r = rate(); blob = await slowed(blob, r); k = r; } catch (e) { console.warn(e); }
+  if (id !== loadId) return;
+  audioURL = URL.createObjectURL(blob); stretched = k;
   const a = new Audio(audioURL); a.preservesPitch = true;
   await new Promise((ok, no) => { a.oncanplay = ok; a.onerror = () => no(new Error('this browser cannot play its audio')); a.load(); });
   audio = a; wire(a, song.remix);
@@ -6022,7 +6055,7 @@ function setup() { // new part, option or restart
   back = audio ? [] : song.remix ? Music.asMidi(song.arrangement) : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, ch: b.ch === 9 ? 9 : 2, vel: 60 })));
   if (!audio && $('tune').value === 'always') back = back.concat(notes.map(n => ({ ...n, ch: 3, vel: 100 })));
   back.sort((a, b) => a.t - b.t); backI = 0;
-  length = Math.max(audio && isFinite(audio.duration) ? audio.duration : 0, ...game.groups.map(g => g.t + 1), 1);
+  length = Math.max(audio ? audioEnd() : 0, ...game.groups.map(g => g.t + 1), 1);
   songT = game.wait ? -2 : -3.2; counted = 9; finished = false; if (audio) audio.currentTime = 0; if (leadGain) duck(false);
   stage.setSong({ groups: game.groups, beats: (song.beats || []).map(b => ({ ...b, t: b.t + off })), look: song.look || 'inferno' }); lineKey = '';
   $('result').hidden = true;
@@ -6030,13 +6063,13 @@ function setup() { // new part, option or restart
   over(b ? `Best: ${b.score.toLocaleString()} ${starText(b.stars)}` : 'Ready?', !game.groups.length ? 'None of these notes fit your key range. Set the range again under Piano.'
     : part.kind === 'fret' ? 'This song only has guitar-style buttons, so the five colours become C, D, E, F and G. The rhythm is right, but the notes will not match the tune.'
     : part.kind === 'auto' ? 'Keylight worked out these notes by listening, so expect some odd ones.'
-    : game.wait ? `Practice: the song waits for you. ${keyHelp()}` : `${keyHelp()} On long notes, keep the key down until the bar runs out.`, 'Play');
+    : game.wait ? `The song stops and waits until you press the right key. ${keyHelp()}` : `The song keeps going, so miss a note and it is gone. ${keyHelp()} On long notes, keep the key down until the bar runs out.`, 'Play');
 }
 const keyHelp = () => kb.ts ? 'On the piano, red means get ready and green means press now.' : 'Keys light up orange, then turn white when it is time.';
 function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go').textContent = b; $('over').hidden = false; $('hud').hidden = true; }
 function start() {
   if (finished) setup();
-  audioCtx(); if (audio) audio.playbackRate = rate(); if (viaPiano()) pianoBand();
+  audioCtx(); if (audio) audio.playbackRate = rate() / stretched; if (viaPiano()) pianoBand();
   if (drumming) drums(false); ctl('effect', 0); // the background glow can hide the guide lights
   if (kb.ts) { if ($('match').checked) ctl('tone', song.voice ?? +$('tone').value); if ($('quiet').checked) ctl('volume', 0); guide(true); shown.clear(); } // changing the tone might leave follow-along mode, so ask for it again
   sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('hud').hidden = false; $('go').blur();
@@ -6052,15 +6085,20 @@ $('pause').onclick = () => { if (running) { pause(); over('Paused', '', 'Continu
 $('again').onclick = () => { setup(); start(); };
 $('back').onclick = () => { openId++; pause(); if (kb.ts && $('match').checked) ctl('tone', +$('tone').value); if ($('effect').value !== '') ctl('effect', +$('effect').value); $('play').hidden = true; $('home').hidden = false; document.body.classList.remove('inplay'); draw(); lobby(); };
 for (const id of ['part', 'single', 'ahead']) $(id).onchange = setup;
-$('wait').onchange = () => { store.set(waitKey(), $('wait').checked); setup(); };
-$('accept').value = store.get('accept', 'any'); $('accept').onchange = () => { store.set('accept', $('accept').value); setup(); };
-$('speed').onchange = () => { if (audio) audio.playbackRate = rate(); };
+// Practice stops until the right key is pressed. Perform keeps going whatever happens.
+const showMode = () => { $('practice').setAttribute('aria-pressed', $('wait').checked); $('perform').setAttribute('aria-pressed', !$('wait').checked); };
+for (const id of ['practice', 'perform']) $(id).onclick = () => { $('wait').checked = id === 'practice'; store.set('practice', $('wait').checked); showMode(); setup(); };
+$('accept').value = store.get('accept2', 'exact'); $('accept').onchange = () => { store.set('accept2', $('accept').value); setup(); };
+$('speed').onchange = async () => { // same place, new speed
+  if (!audio) return; const id = loadId + 1, was = $('go').textContent; $('go').disabled = true; $('go').textContent = 'Loading…';
+  try { await loadAudio(); } catch (e) { toast(e.message); } if (id !== loadId) return; $('go').disabled = false; $('go').textContent = was; $('toast').hidden = true;
+};
 $('karaoke').onchange = () => reload(true);
 $('seek').onchange = () => {
   if (finished) setup();
   songT = $('seek').value / 1000 * length; counted = 0;
   game = mkGame(notes.filter(n => n.t >= songT)); backI = back.findIndex(n => n.t >= songT); if (backI < 0) backI = back.length;
-  if (audio) audio.currentTime = Math.min(songT, audio.duration || songT); showLights(new Map()); stage.setSong({ groups: game.groups, beats: song.beats || [], look: song.look || 'inferno' });
+  if (audio) audioTo(songT); showLights(new Map()); stage.setSong({ groups: game.groups, beats: song.beats || [], look: song.look || 'inferno' });
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) $('pause').click(); });
 addEventListener('pagehide', () => ctl('allOff'));
@@ -6094,8 +6132,9 @@ function frame() {
     else {
       songT = Math.min(lim, songT + dt * r);
       if (audio && songT >= 0 && !audio.ended) {
-        if (audio.paused) { if (Math.abs(audio.currentTime - songT) > 0.12) audio.currentTime = songT; audio.play().catch(() => {}); }
-        else { const err = audio.currentTime - songT; songT = Math.min(lim, songT + (Math.abs(err) > 0.06 ? err : err * 0.1)); }
+        if (audio.paused) { if (Math.abs(audioAt() - songT) > 0.12) audioTo(songT); audio.play().catch(() => {}); }
+        else { // glide towards the sound. Phones report its position in rough steps, so following it exactly looks like stutter.
+          const err = audioAt() - songT, most = dt * r * 0.2; songT = Math.min(lim, songT + (Math.abs(err) > 0.4 ? err : Math.max(-most, Math.min(most, err * dt * 5)))); }
       }
     }
     const c = Math.ceil(-songT); if (!game.wait && c < counted && c >= 0 && c <= 3) { counted = c; shout(c ? String(c) : 'Go'); if (viaPiano()) pianoNote(9, 37, 110, 0.05); else blip(c ? 72 : 84, 0.08, 0.25); }

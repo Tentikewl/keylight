@@ -306,7 +306,7 @@ class Game {
     }
   }
   press(pitch, t, wall) {
-    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 0.4 : this.win); i++) {
+    for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 1 : this.win); i++) {
       if (this.wait && i > this.idx) break; // wait mode is strictly in order
       const left = this.groups[i].notes.filter(n => !n.state);
       const n = left.find(n => n.pitch === pitch) || (this.accept !== 'exact' && left.find(n => (n.pitch - pitch) % 12 === 0)) || (this.accept === 'any' && left[0]);

@@ -34,12 +34,12 @@ const only = process.argv[2]; // 'a' or 'b' runs half
   let st = await p.evaluate(() => [songT, audio.paused, game.limit()]); console.log('held', st); assert(st[1] && Math.abs(st[0] - st[2]) < .01);
   await p.click('#pause'); await p.click('summary'); await p.check('#karaoke', { timeout: 5000 }); await p.waitForFunction(() => !go.disabled);
   // play-along with audio: clock tracks audio, misses are counted
-  await p.uncheck('#wait'); await p.click('#go'); await p.waitForFunction(() => songT > 1.5 && game.misses);
+  await p.click('#perform'); await p.click('#go'); await p.waitForFunction(() => songT > 1.5 && game.misses);
   st = await p.evaluate(() => [songT, audio.currentTime - (wall() - last) / 1000, audio.paused, game.misses]); console.log('along', st); assert(!st[2] && Math.abs(st[0] - st[1]) < .06 && st[3] > 0);
   await p.waitForFunction(() => /accurate/.test(oh.textContent), null, { timeout: 15000 });
   await p.click('#back'); }
   // sng + robot
-  if (only !== 'a') { await p.evaluate(() => { robot = true; sent.length = 0; }); await p.click('text=Packed Song'); await p.waitForSelector('#play:not([hidden])'); if (only === 'b') await p.click('summary'); await p.check('#wait'); await p.click('#go');
+  if (only !== 'a') { await p.evaluate(() => { robot = true; sent.length = 0; }); await p.click('text=Packed Song'); await p.waitForSelector('#play:not([hidden])'); if (only === 'b') await p.click('summary'); await p.click('#practice'); await p.click('#go');
   await p.waitForFunction(() => /accurate/.test(oh.textContent), null, { timeout: 20000 }); console.log('sng:', await p.textContent('#oh'), await p.textContent('#op'));
   await p.waitForFunction(() => shown.size === 0 && sweepId, null, { timeout: 9000 });
   await p.click('#back'); await p.setViewportSize({ width: 800, height: 360 }); await p.click('text=Twinkle'); await p.click('#go'); await p.waitForTimeout(3000); await p.screenshot({ path: 'phone.png' });

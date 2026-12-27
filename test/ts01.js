@@ -50,5 +50,12 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G
   await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
+  // the wrong key must change nothing: same place, no points, same light
+  const at = () => p.evaluate(() => [game.idx, game.hits, game.score, songT]); await p.waitForFunction(() => songT === game.next.t); const was = await at();
+  for (const n of [60, 62, 55, 79]) await p.evaluate(n => key(n), n); await p.waitForFunction(() => game.wrong >= 4); await p.waitForTimeout(1500); assert.deepEqual(await at(), was); assert(await p.evaluate(() => lit.has(67) && /octave|Wrong/.test(judge.textContent || 'Wrong')));
+  await p.evaluate(() => key(67)); await p.waitForFunction(i => game.idx > i, was[0]);
+  // a remix starts in practice too, with the band coming from the piano and no phone audio
+  await p.click('#pause'); await p.click('#back'); await p.evaluate(() => { sent.length = 0; }); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); assert.equal(await p.evaluate(() => route.value + wait.checked + accept.value), 'pianotrueexact');
+  await p.click('#go'); await p.waitForFunction(() => sent.some(m => m[2] === 0x99 && m[3] === 36) && audio === null, null, { timeout: 15000 });
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

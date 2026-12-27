@@ -13,7 +13,7 @@ const fake = () => {
 };
 (async () => {
   await new Promise(r => srv.listen(0, r)); const url = `http://localhost:${srv.address().port}/`, b = await chromium.launch(), errs = [];
-  const open = async (w, h, scale = 1) => { const c = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, hasTouch: true }), p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(fake); await p.goto(url); await p.click('#ble'); await p.waitForSelector('#status.on'); return p; };
+  const open = async (w, h, scale = 1) => { const c = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, hasTouch: true }), p = await c.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.addInitScript(fake); await p.addInitScript(() => { for (const [k, v] of [['practice', false], ['routeSet', true], ['route', 'phone']]) if (localStorage.getItem('kl.' + k) === null) localStorage.setItem('kl.' + k, JSON.stringify(v)); }); await p.goto(url); await p.click('#ble'); await p.waitForSelector('#status.on'); return p; };
   const shots = process.argv[2];
   const play = async p => { // robot plays well enough for overdrive, then the player stops
     await p.click('text=Overdrive'); await p.waitForSelector('#go:not([disabled])'); if (shots) await p.screenshot({ path: shots + '/ready.png' });
@@ -47,7 +47,15 @@ const fake = () => {
     await p.click('#go'); await p.waitForFunction(() => { const l = game.groups.flatMap(g => g.notes).filter(n => n.d >= Stage.HOLD); return l[0].drop && l.slice(1).some(n => n.held); }, null, { timeout: 45000 }); assert(await p.evaluate(() => kept.size > 0), 'held key stays lit');
     assert.equal(await p.evaluate(() => stage.probe()), 0);
   };
-  const jobs = { holds: [390, 500], play: [390, 844], store: [390, 844], speaker: [844, 390], timing: [390, 844] }, fns = { holds, play, store, speaker, timing };
+  const slow = async p => { // half speed: a real slowed copy, same pitch, and a clock that never jumps
+    const f = await p.evaluate(async () => { const n = 48000, x = Float32Array.from({ length: n }, (_, i) => Math.sin(i * 2 * Math.PI * 440 / 48000)), [y] = await stretch(x, x, 0.5); let c = 0, low = 9; for (let i = 4096; i < y.length - 4096; i++) if (y[i - 1] < 0 && y[i] >= 0) c++; for (let i = 4096; i < y.length - 4096; i += 1024) low = Math.min(low, Math.max(...y.subarray(i, i + 1024))); return [y.length / n, c / (y.length - 8192) * 48000, low]; });
+    assert(f[0] === 2 && Math.abs(f[1] - 440) < 5 && f[2] > 0.8, 'stretch ' + f);
+    await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); const full = await p.evaluate(() => audioEnd()); await p.click('summary'); const t0 = Date.now(); await p.selectOption('#speed', '0.5'); await p.waitForFunction(() => stretched === 0.5 && audio && !go.disabled, null, { timeout: 40000 }); console.log('slow copy took', Date.now() - t0, 'ms');
+    assert(Math.abs(await p.evaluate(() => audioEnd()) - full) < 0.2);
+    await p.evaluate(() => { window.steps = []; let a = 0; const d = stage.draw; stage.draw = s => { d(s); if (running && songT > 1.5 && a) steps.push([songT - a, s.dt]); a = songT; }; }); await p.click('#go'); await p.waitForFunction(() => songT > 5, null, { timeout: 40000 });
+    const q = await p.evaluate(() => [audio.playbackRate, Math.max(...steps.map(([x, d]) => x / d)), Math.min(...steps.map(([x, d]) => x / d)), audioAt() - songT, steps.length]); console.log('speed range', q); assert(q[0] === 1 && q[1] < 0.65 && q[2] > 0.35 && Math.abs(q[3]) < 0.25, 'smooth ' + q);
+  };
+  const jobs = { slow: [320, 400], holds: [390, 500], play: [390, 844], store: [390, 844], speaker: [844, 390], timing: [390, 844] }, fns = { slow, holds, play, store, speaker, timing };
   await Promise.all(Object.entries(jobs).filter(([k]) => !process.argv[3] || process.argv[3].split(',').includes(k)).map(async ([k, [w, h]]) => { try { await fns[k](await open(w, h)); console.log(k, 'ok'); } catch (e) { errs.push(`${k}: ${e.message}`); } }));
   await b.close(); srv.close(); assert.deepEqual(errs, []); console.log('game tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
