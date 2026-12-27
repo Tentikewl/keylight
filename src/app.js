@@ -14,8 +14,8 @@ let queue = Promise.resolve();
 function send(msg) { if (kb.out && msg) return kb.out(msg); }
 // The TS and TP keyboards need different messages for the same thing. Unsupported ones are skipped.
 function ctl(name, v) { const f = (kb.ts ? C.TS : C.MSG)[name]; if (f) send(f(v)); }
-function guide(on) { if (kb.ts) send(C.TS.guide(on)); else if (way.mode) send(C.MSG[way.mode](on)); }
-const TP_ONLY = ['find1', 'soundL'], TS_ONLY = ['toneL', 'nextTone', 'reverbL', 'rhythmBox', 'matchL', 'quietL', 'tsNote'], menus = {};
+function guide(on) { if (kb.ts) { if ($('singMode').checked || !on) send(C.TS.sing(on)); return send(C.TS.guide(on)); } if (way.mode) return send(C.MSG[way.mode](on)); }
+const TP_ONLY = ['find1', 'soundL'], TS_ONLY = ['toneL', 'nextTone', 'reverbL', 'rhythmBox', 'matchL', 'quietL', 'tsNote', 'singL'], menus = {};
 function showMenus() {
   for (const id of TP_ONLY) $(id).hidden = kb.ts; for (const id of TS_ONLY) $(id).hidden = !kb.ts;
   for (const [id, n, label] of [['theme', 6, 'Theme'], ['effect', 3, 'Effect']]) {
@@ -35,7 +35,7 @@ function disconnected(why) {
   $('status').textContent = why || 'Keyboard not connected'; $('status').className = '';
   $('ble').hidden = $('usb').hidden = false; $('drop').hidden = true; showHeard();
 }
-$('drop').onclick = () => { lightsOff(); guide(false); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
+$('drop').onclick = () => { lightsOff(); const c = kb.close; Promise.all([guide(false), queue]).then(() => { c && c(); disconnected(); }); };
 const SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
 // Services cheap Bluetooth chips often use for private commands. Only listed in the report, never written to.
 const OTHER = [0xffe0, 0xfff0, 0xff00, 0xae00, 0xae30, 0x180a, 0x180f].map(n => `0000${n.toString(16)}-0000-1000-8000-00805f9b34fb`).concat('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
@@ -70,9 +70,9 @@ $('ble').onclick = async () => {
     };
     dev.addEventListener('gattserverdisconnected', () => disconnected('Keyboard disconnected'), { once: true });
     const bare = C.isTs(dev.name), careful = bare && pr && pr.write && ch.writeValueWithResponse; // wait for each command to arrive
-    connected(msg => {
-      for (const p of bare && msg[0] === 0xf0 ? C.tsPackets(msg) : C.blePackets(msg, Math.floor(wall()) & 8191))
-        queue = queue.then(() => within(careful && msg[0] === 0xf0 ? ch.writeValueWithResponse(p) : write(p), 1500)).then(() => { info.sent++; }, e => { info.failed++; info.error = e.message; });
+    connected(bare ? tsWriter(write, careful ? p => ch.writeValueWithResponse(p) : write) : msg => {
+      for (const p of C.blePackets(msg, Math.floor(wall()) & 8191))
+        queue = queue.then(() => within(write(p), 1500)).then(() => { info.sent++; }, e => { info.failed++; info.error = e.message; });
       return queue;
     },
       dev.name || 'keyboard', 'ble', () => dev.gatt.disconnect());
@@ -96,6 +96,24 @@ $('usb').onclick = async () => {
     if (!o) toast('Connected, but this keyboard does not accept messages over USB, so lights will not work. Try Bluetooth.');
   } catch (e) { toast('USB MIDI failed: ' + e.message); }
 };
+// The TS pianos want notes bare, with no Bluetooth MIDI header, several to a packet and at least 8 ms apart.
+// Notes go before waiting commands, so the lights never hold up the band. A split command is never interrupted.
+function tsWriter(fast, sure) {
+  const cmds = []; let notes = [], done = [], busy = false, last = 0;
+  const put = async (f, p) => {
+    const w = 8 - (wall() - last); if (w > 0) await nap(w);
+    try { await within(f(p), 1500); info.sent++; } catch (e) { info.failed++; info.error = e.message; } last = wall();
+  };
+  async function pump() {
+    if (busy) return; busy = true; await null; // let the rest of a chord join the same packet
+    while (notes.length || cmds.length) {
+      if (notes.length) { const l = notes, d = done; notes = []; done = []; for (const p of C.notePackets(l)) await put(fast, p); for (const f of d) f(); }
+      const c = cmds.shift(); if (c) { for (const p of C.tsPackets(c.msg)) await put(sure, p); c.done(); }
+    }
+    busy = false;
+  }
+  return msg => new Promise(r => { if (msg[0] === 0xf0) cmds.push({ msg, done: r }); else { notes.push(msg); done.push(r); } pump(); });
+}
 // Keys might be reported on a second channel. This only listens; it never writes there.
 async function listenElsewhere(server, main, read) {
   try {
@@ -227,10 +245,14 @@ const showLevel = () => { for (const b of document.querySelectorAll('.levels but
 $('level').addEventListener('change', showLevel); showLevel();
 const viaPiano = () => $('route').value === 'piano' && !!kb.out;
 // Notes for the piano to play itself, on its own speaker. Short messages use the normal Bluetooth MIDI form.
-const playing = new Set();
+const playing = new Map(), stuck = () => running && game.wait && game.next && songT === game.next.t;
 function pianoNote(ch, p, v, sec) {
-  const k = ch << 8 | p; if (playing.has(k)) { send([0x80 | ch, p, 0]); } playing.add(k); send([0x90 | ch, p, v]);
-  setTimeout(() => { playing.delete(k); send([0x80 | ch, p, 0]); }, Math.max(40, sec * 1000));
+  const k = ch << 8 | p; if (playing.has(k)) { send([0x80 | ch, p, 0]); } const me = {}; playing.set(k, me); send([0x90 | ch, p, v]);
+  const end = left => { // while practice waits for a key, chords ring on for up to 8 seconds instead of going silent
+    if (ch === 2 && left && stuck()) return void setTimeout(end, 100, left - 1);
+    if (playing.get(k) !== me) return; playing.delete(k); send([0x80 | ch, p, 0]);
+  };
+  setTimeout(end, Math.max(40, sec * 1000), 80);
 }
 const pianoBand = () => { send([0xc1, 38]); send([0xc2, 90]); };
 let beatOn = 0;
@@ -239,6 +261,8 @@ async function testBeat(piano) { // the same two bars either way
   const play = (ch, p, v, d) => piano ? pianoNote(ch, p, v, d) : blip(p, d, v / 400, ch === 9 ? p : 0);
   for (let i = 0; i < 16 && id === beatOn; i++) { if (i % 2 === 0) play(9, 36, 115, 0.1); else { play(9, 46, 80, 0.1); play(1, 33 + [0, 0, 8, 3][i >> 2], 100, 0.18); } if (i % 4 === 2) play(9, 39, 100, 0.1); if (i % 4 === 0) for (const n of [57, 60, 64]) play(2, n, 60, 0.4); await nap(215); }
 }
+$('singMode').checked = store.get('singMode', false);
+$('singMode').onchange = () => { const on = $('singMode').checked; store.set('singMode', on); if (kb.ts) { send(C.TS.sing(on)); send(C.TS.guide(true)); } };
 $('beatPiano').onclick = needKb(() => testBeat(true)); $('beatPhone').onclick = () => testBeat(false);
 
 // ---------- timing ----------

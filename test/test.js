@@ -49,3 +49,10 @@ if (require.main === module) (async () => {
   const ak = new C.Game([{ t: 1, d: 1, pitch: 60 }, { t: 1, d: 1, pitch: 64 }], { accept: 'any' }); assert(ak.press(41, 1, 0)); assert.equal(ak.hits, 2); assert(ak.done);
   console.log('core tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
+// The children's songs: every line and the chords add up, and all notes fit the piano's 36 keys.
+for (const [name, beats, bpm] of [['Jingle Bells', 128, 112], ['The Wheels on the Bus', 160, 108]]) {
+  const C = require('../src/core.js'), assert = require('assert'), s = C.STARTERS.find(x => x.title === name), end = s.lyrics.at(-1).end * bpm / 60, back = s.backing[1].notes;
+  assert(Math.abs(end - beats) < 1e-6, `${name}: ${end}`); assert(back.at(-1).t * bpm / 60 < beats + 1 && back.at(-1).t * bpm / 60 > beats - 2);
+  assert(s.parts[0].notes.every(n => n.pitch >= 48 && n.pitch <= 84)); assert.equal(s.lyrics.flatMap(l => l.words).length, s.parts[0].notes.length);
+}
+console.log('song tests passed');

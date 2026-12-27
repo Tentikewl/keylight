@@ -393,6 +393,7 @@ const RHYTHMS = [[17, 'Metal'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], 
 const TS = {
   hello: () => tsCmd(5, 7), // asks for the firmware version
   guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
+  sing: on => tsCmd(0x72, 1, ts3(on ? 1 : 0)), // play-and-sing mode, which TuPTuP's app turns on for its songs
   allOff: () => tsCmd(4, 9),
   // One message holds every key that should be lit and replaces the previous set. It may carry 30 bytes, so 9 keys.
   // Colours of 100 and up are the keyboard's own palette numbers plus 100.
@@ -414,6 +415,11 @@ function parseTs(m) {
   return null;
 }
 const tsPackets = msg => { const out = []; for (let i = 0; i < msg.length; i += 16) out.push(Uint8Array.from(msg.slice(i, i + 16))); return out; };
+function notePackets(msgs, max = 16) { // whole messages only, never split across packets
+  const out = []; let cur = [];
+  for (const m of msgs) { if (cur.length + m.length > max) { out.push(Uint8Array.from(cur)); cur = []; } cur.push(...m); }
+  if (cur.length) out.push(Uint8Array.from(cur)); return out;
+}
 function parseHello(m) {
   if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
   const d = m.slice(5, 15);
@@ -467,7 +473,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
 }
 
 // ---------- public-domain starter songs ----------
-function tune(title, artist, bpm, score, chords) {
+function tune(title, artist, bpm, score, chords, bounce) { // bounce: bass and chord take turns on each beat
   const beat = 60 / bpm, notes = [], words = []; let b = 0;
   const lines = score.trim().split('\n').map(line => {
     const start = b * beat, ws = [];
@@ -482,11 +488,20 @@ function tune(title, artist, bpm, score, chords) {
     }
     return { t: start, end: b * beat, words: ws };
   });
-  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53] }, back = [];
+  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53], D7: [50, 54, 60] }, back = [];
   let c = 0;
-  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
+  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r' && bounce) for (let i = 0; i < len; i++) for (const p of i % 2 ? TRIAD[n].map(p => p < 48 ? p + 12 : p) : [TRIAD[n][0] - 12]) back.push({ t: (c + i) * beat, d: beat * 0.8, pitch: p }); else if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
   const parts = [{ id: 'melody', name: 'Melody', kind: 'melody', notes }];
   return { title, artist, parts, lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: back }].map((g, i) => i ? g : { ...g, ch: 0 }) };
+}
+// One verse of The Wheels on the Bus. who: the two beats after "The". does: a three-note phrase, sung three times.
+function busVerse(who, goes, does) {
+  const say = (keys, end) => does.map((w, i) => `${keys[Math.max(0, i - does.length + 3)]}:${i === does.length - 1 ? end : does.length === 4 && i < 2 ? 0.5 : 1}:${w}`).join(' ');
+  const first = `G4:1:The ${who} C5:0.5:on C5:0.5:the C5:1:bus E5:1:${goes}`, high = ['G5', 'E5', 'C5'], low = ['D5', 'B4', 'G4'];
+  return `${first} ${say(high, 2)}
+${say(low, 2)} ${say(high, 1)}
+${first} ${say(high, 2)}
+D5:2:all G4:1:through G4:1:the C5:3:town.`;
 }
 const STARTERS = [
   tune('Twinkle, Twinkle, Little Star', 'Traditional', 90, `
@@ -509,8 +524,33 @@ G4:0.75:hap- G4:0.25:py A4:1:birth- G4:1:day D5:1:to C5:2:you,
 G4:0.75:hap- G4:0.25:py G5:1:birth- E5:1:day C5:1:dear B4:1:ev- A4:1:eryone,
 F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
   'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
+  tune('Jingle Bells', 'James Lord Pierpont', 112, `
+G4:1:Dash- E5:1:ing D5:1:through C5:1:the G4:3:snow, G4:0.5:in G4:0.5:a
+G4:1:one- E5:1:horse D5:1:o- C5:1:pen A4:4:sleigh,
+A4:1:o'er F5:1:the E5:1:fields D5:1:we B4:4:go,
+G5:1:laugh- G5:1:ing F5:1:all D5:1:the E5:4:way.
+G4:1:Bells E5:1:on D5:1:bob- C5:1:tail G4:4:ring,
+G4:1:mak- E5:1:ing D5:1:spi- C5:1:rits A4:3:bright, A4:1:what
+A4:1:fun F5:1:it E5:1:is D5:1:to G5:1:ride G5:1:and G5:1:sing G5:1:a
+A5:1:sleigh- G5:1:ing F5:1:song D5:1:to- C5:4:night!
+E5:1:Jin- E5:1:gle E5:2:bells, E5:1:jin- E5:1:gle E5:2:bells,
+E5:1:jin- G5:1:gle C5:1.5:all D5:0.5:the E5:4:way!
+F5:1:Oh F5:1:what F5:1.5:fun F5:0.5:it F5:1:is E5:1:to E5:1:ride E5:0.5:in E5:0.5:a
+E5:1:one- D5:1:horse D5:1:o- E5:1:pen D5:2:sleigh, G5:2:hey!
+E5:1:Jin- E5:1:gle E5:2:bells, E5:1:jin- E5:1:gle E5:2:bells,
+E5:1:jin- G5:1:gle C5:1.5:all D5:0.5:the E5:4:way!
+F5:1:Oh F5:1:what F5:1.5:fun F5:0.5:it F5:1:is E5:1:to E5:1:ride E5:0.5:in E5:0.5:a
+G5:1:one- G5:1:horse F5:1:o- D5:1:pen C5:4:sleigh!`,
+  'C:4 C:4 C:4 F:4 F:4 G7:4 G7:4 C:4 C:4 C:4 C:4 F:4 F:4 G:4 G7:4 C:4 C:4 C:4 C:4 C:4 F:4 C:4 D7:4 G:4 C:4 C:4 C:4 C:4 F:4 C:4 G7:4 C:4', true),
+  tune('The Wheels on the Bus', 'Traditional', 108, [
+    busVerse('C5:1:wheels', 'go', ['round', 'and', 'round,']),
+    busVerse('C5:0.5:wi- C5:0.5:pers', 'go', ['swish,', 'swish,', 'swish,']),
+    busVerse('C5:1:horn', 'goes', ['beep,', 'beep,', 'beep,']),
+    busVerse('C5:1:doors', 'go', ['o-', 'pen', 'and', 'shut,']),
+    busVerse('C5:0.5:ba- C5:0.5:bies', 'go', ['wah,', 'wah,', 'wah,']),
+  ].join('\n'), 'r:1' + ' C:4 C:4 G7:4 C:4 C:4 C:4 G7:4 C:4'.repeat(5), true),
 ];
 
-const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, blePackets, BleDecoder, STARTERS, TONES, RHYTHMS, tempoMap };
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, notePackets, blePackets, BleDecoder, STARTERS, TONES, RHYTHMS, tempoMap };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

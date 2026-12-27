@@ -4,7 +4,7 @@ const srv = http.createServer((q, r) => { const f = path.join(root, decodeURICom
 const fake = () => {
   window.lit = new Map(); window.seen = new Set(); window.midi = []; window.sys = []; let buf = [], cb;
   window.key = (n, on = true) => cb({ target: { value: new DataView(Uint8Array.from([0xbe, 0x93, on ? 0x90 : 0x80, n, 30]).buffer) } });
-  const got = v => { const a = [...v]; if (!buf.length && a[0] !== 0xf0) return void midi.push(a.slice(2)); buf.push(...a); if (buf.at(-1) !== 0xf7) return; const m = buf; buf = []; sys.push(m);
+  const got = v => { const a = [...v]; if (!buf.length && a[0] !== 0xf0) { while (a.length) midi.push(a.splice(0, a[0] >> 4 === 12 ? 2 : 3)); return; } buf.push(...a); if (buf.at(-1) !== 0xf7) return; const m = buf; buf = []; sys.push(m);
     if (m[2] === 5 && m[3] === 14) { lit.clear(); for (let i = 0; i < m[5]; i++) { const n = m[6 + i * 3] | m[7 + i * 3] << 7; lit.set(n & 127, n >> 7); seen.add(n >> 7); } } };
   const ch = { addEventListener: (_, f) => cb = f, startNotifications: async () => {}, properties: { write: true, writeWithoutResponse: true, notify: true }, writeValueWithResponse: async v => { got(v); await new Promise(r => setTimeout(r, 20)); }, writeValueWithoutResponse: async v => got(v) };
   Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP TS01-MIDI', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }) }), disconnect() {} } }) } });
