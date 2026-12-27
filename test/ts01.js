@@ -1,0 +1,42 @@
+// A fake TuPTuP TS01: ignores commands with a Bluetooth MIDI header, joins split ones, confirms lights,
+// and only reports keys once follow-along mode is on.
+const { chromium } = require('playwright'), assert = require('assert'), path = require('path');
+const C = require('../src/core.js');
+const hex = m => m.map(x => x.toString(16).padStart(2, '0')).join(' ');
+assert.equal(hex(C.TS.hello()), 'f0 00 05 07 00 f7');
+assert.equal(hex(C.TS.guide(true)), 'f0 00 73 01 03 01 00 00 f7');
+assert.equal(hex(C.TS.lights([[60, 2]])), 'f0 00 05 0e 04 01 3c 04 00 f7');
+assert.equal(hex(C.TS.lights([])), 'f0 00 04 09 00 f7');
+assert(C.isTs('TuPTuP TS01-MIDI') && C.isTs('TupTup TS01-MIDI + SAM5704') && !C.isTs('TuPTuP TP-01'));
+assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, i, a) => i === 0 || i === a.length - 1 || b < 128));
+(async () => {
+  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.addInitScript(() => {
+    window.lit = new Map(); window.most = 0; window.sent = []; let mode = 0, buf = [], cb;
+    const tell = a => setTimeout(() => cb({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2);
+    const reply = (...m) => tell([0xad, 0xe5, 0xf0, 0, ...m, 0xe5, 0xf7]);
+    const got = v => {
+      const a = [...v]; sent.push(a); if (a.length > 16) throw Error('too long'); if (!buf.length && a[0] !== 0xf0) return;
+      buf.push(...a); if (buf[buf.length - 1] !== 0xf7) return; const m = buf; buf = [];
+      if (m.length !== m[4] + 6) return; const id = m[2] << 8 | m[3], d = m.slice(5, -1);
+      if (id === 0x7301) mode = d[0];
+      if (id === 0x0507) reply(5, 7, 4, 0, 1, 2, 3);
+      if (id === 0x0409) { lit.clear(); reply(4, 9, 1, 1); }
+      if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
+    };
+    window.key = n => { if (mode) tell([128, 128, 0x90, n, 80]); };
+    const ch = { addEventListener: (_, f) => cb = f, startNotifications: async () => {}, properties: { write: true, writeWithoutResponse: true, notify: true }, writeValueWithResponse: async v => got(v), writeValueWithoutResponse: async v => got(v) };
+    Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP TS01-MIDI', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }) }), disconnect() {} } }) } });
+  });
+  await p.goto('file://' + path.resolve(__dirname, '../index.html')); await p.click('#ble'); await p.waitForSelector('#status.on');
+  assert(await p.isHidden('#find1') && await p.isHidden('#soundL'));
+  await p.click('#t1'); await p.waitForFunction(() => lit.size === 1 && lit.get(60) === 4);
+  await p.waitForFunction(() => /Firmware: 1\.2\.3\. Lights: [2-9] accepted, 0 refused/.test(document.getElementById('raw').textContent));
+  await p.screenshot({ path: 'ts01.png', fullPage: true });
+  await p.click('#t2'); await p.waitForFunction(() => most >= 7); await p.waitForFunction(() => lit.size === 0, null, { timeout: 8000 }); // 7 keys needs a split message
+  await p.evaluate(() => key(64)); await p.waitForFunction(() => /1 notes heard, last one E4/.test(document.getElementById('heard').textContent));
+  await p.selectOption('#effect', '2'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,8,7,3,1,0,0,247'));
+  await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
+  for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
+  assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
+})().catch(e => { console.error(e); process.exit(1); });

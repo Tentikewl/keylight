@@ -365,6 +365,29 @@ function encodeLight(way, p, c) { // null when this method cannot reach the key
   if (way.enc === 'rgb') return p < 48 || p > 83 ? null : [...PARTY, 0x15, 1, ...RGB[c].flatMap(v => v ? [1, 127] : [0, 0]), 1, p - 48, 0xf7];
   return MSG.light(p, c);
 }
+// TuPTuP TS keyboards (such as the TS01) use a different command set from the TP-01: F0 00, two command bytes,
+// a length, the data, F7. Over Bluetooth they only accept it bare, without the usual Bluetooth MIDI header.
+const isTs = name => /tuptup ts/i.test(name || '');
+const tsCmd = (a, b, data = []) => [0xf0, 0, a, b, data.length, ...data, 0xf7];
+const ts3 = v => [v & 127, v >> 7 & 127, v >> 14 & 127];
+const TS_COLOR = [0, 3, 4, 5, 6, 7, 8, 23]; // our colour numbers -> theirs
+const TS = {
+  hello: () => tsCmd(5, 7), // asks for the firmware version
+  guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
+  allOff: () => tsCmd(4, 9),
+  // One message holds every key that should be lit and replaces the previous set. 30 keys is the limit.
+  lights: map => { const l = [...map].slice(0, 30); return l.length ? tsCmd(5, 14, [l.length, ...l.flatMap(([p, c]) => ts3(TS_COLOR[c] << 7 | p & 127))]) : TS.allOff(); },
+  theme: v => tsCmd(0x2b, 14, [v, ...Array(28).fill(0)]), // zeros mean the keyboard's own colours for that theme
+  effect: v => v ? tsCmd(8, 7, ts3(v - 1)) : null, // 0 is only used to quiet the TP-01, not needed here
+};
+function parseTs(m) {
+  if (m[0] !== 0xf0 || m[1] !== 0 || m.length < 6) return null;
+  const id = m[2] << 8 | m[3], d = m.slice(5, 5 + m[4]);
+  if (id === 0x0507 && d.length >= 4) return { firmware: d.slice(1, 4).join('.') };
+  if (id === 0x050e || id === 0x0409) return { light: d[0] === 1 };
+  return null;
+}
+const tsPackets = msg => { const out = []; for (let i = 0; i < msg.length; i += 16) out.push(Uint8Array.from(msg.slice(i, i + 16))); return out; };
 function parseHello(m) {
   if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
   const d = m.slice(5, 15);
@@ -384,6 +407,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
   constructor(cb) { this.cb = cb; this.run = 0; this.sys = null; }
   push(b) {
     if (!b.length) return;
+    if (!this.sys && b[0] === 0xf0) { if (b[b.length - 1] === 0xf7) this.cb([...b]); return; } // a bare command, no header
     // Some cheap keyboards leave out the timestamp, or the whole Bluetooth MIDI header. Both are recognisable
     // for note messages, because a note status byte is followed directly by data where a second marker belongs.
     const note = s => s >= 0x80 && s <= 0x9f, plain = (o, n) => note(b[o]) && b.length - o === n && [...b.slice(o + 1)].every(v => v < 128);
@@ -461,6 +485,6 @@ F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
   'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
 ];
 
-const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, blePackets, BleDecoder, STARTERS, tempoMap };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

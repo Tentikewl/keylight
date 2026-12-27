@@ -55,18 +55,18 @@ aside select,aside button{background:var(--bg)}aside select{max-width:180px}
   <ul id="songs"></ul>
  </div>
  <aside>
-  <section><h2>Can it hear you? (version 5)</h2><p id="heard"></p><pre id="raw"></pre></section>
-  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green. If it does not, tap Find my lights.</p>
+  <section><h2>Can it hear you? (version 6)</h2><p id="heard"></p><pre id="raw"></pre></section>
+  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green.</p>
    <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button><button id="find1" class="main">Find my lights</button></div>
    <div id="finder" hidden><h2 id="fh"></h2><p id="fp"></p><div class="row"><button id="fyes" class="main">Yes, lit up</button><button id="fno">No, nothing</button><button id="fagain">Repeat</button><button id="fstop">Stop</button><button id="fcopy" hidden>Refresh</button></div><pre id="report" hidden></pre></div>
    <label>Lights are off by <select id="shift"><option value="0">nothing</option><option value="12">1 octave too low</option><option value="24">2 octaves too low</option><option value="-12">1 octave too high</option><option value="-24">2 octaves too high</option></select></label>
    <div id="log">Keys you press will show here.</div></section>
   <section><h2>Your keyboard</h2>
    <label><span id="range"></span><button id="learn">Set key range</button></label>
-   <label>Sound <select id="sound"><option value="">Leave as is</option><option value="0">Grand piano</option><option value="4">Electric piano</option><option value="16">Organ</option><option value="25">Steel guitar</option><option value="48">Strings</option><option value="81">Synth lead</option><option value="11">Vibraphone</option></select></label>
+   <label id="soundL">Sound <select id="sound"><option value="">Leave as is</option><option value="0">Grand piano</option><option value="4">Electric piano</option><option value="16">Organ</option><option value="25">Steel guitar</option><option value="48">Strings</option><option value="81">Synth lead</option><option value="11">Vibraphone</option></select></label>
    <label>Light theme <select id="theme"><option value="">Leave as is</option><option value="1">Nebula</option><option value="2">Soda mint</option><option value="3">Lemon fizz</option><option value="4">Honey glow</option><option value="5">Neon party</option><option value="6">Rainbow</option><option value="7">Cyberpunk</option></select></label>
    <label>Idle effect <select id="effect"><option value="">Leave as is</option><option value="0">None</option><option value="1">Breathing</option><option value="2">Ripple</option><option value="3">Comet</option><option value="4">Spread</option></select></label>
-   <label>Volume <input id="vol" type="range" min="0" max="20" value="10"></label></section>
+   <label id="volL">Volume <input id="vol" type="range" min="0" max="20" value="10"></label></section>
  </aside>
 </div>
 <div id="play" hidden>

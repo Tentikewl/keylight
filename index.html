@@ -55,18 +55,18 @@ aside select,aside button{background:var(--bg)}aside select{max-width:180px}
   <ul id="songs"></ul>
  </div>
  <aside>
-  <section><h2>Can it hear you? (version 5)</h2><p id="heard"></p><pre id="raw"></pre></section>
-  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green. If it does not, tap Find my lights.</p>
+  <section><h2>Can it hear you? (version 6)</h2><p id="heard"></p><pre id="raw"></pre></section>
+  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green.</p>
    <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button><button id="find1" class="main">Find my lights</button></div>
    <div id="finder" hidden><h2 id="fh"></h2><p id="fp"></p><div class="row"><button id="fyes" class="main">Yes, lit up</button><button id="fno">No, nothing</button><button id="fagain">Repeat</button><button id="fstop">Stop</button><button id="fcopy" hidden>Refresh</button></div><pre id="report" hidden></pre></div>
    <label>Lights are off by <select id="shift"><option value="0">nothing</option><option value="12">1 octave too low</option><option value="24">2 octaves too low</option><option value="-12">1 octave too high</option><option value="-24">2 octaves too high</option></select></label>
    <div id="log">Keys you press will show here.</div></section>
   <section><h2>Your keyboard</h2>
    <label><span id="range"></span><button id="learn">Set key range</button></label>
-   <label>Sound <select id="sound"><option value="">Leave as is</option><option value="0">Grand piano</option><option value="4">Electric piano</option><option value="16">Organ</option><option value="25">Steel guitar</option><option value="48">Strings</option><option value="81">Synth lead</option><option value="11">Vibraphone</option></select></label>
+   <label id="soundL">Sound <select id="sound"><option value="">Leave as is</option><option value="0">Grand piano</option><option value="4">Electric piano</option><option value="16">Organ</option><option value="25">Steel guitar</option><option value="48">Strings</option><option value="81">Synth lead</option><option value="11">Vibraphone</option></select></label>
    <label>Light theme <select id="theme"><option value="">Leave as is</option><option value="1">Nebula</option><option value="2">Soda mint</option><option value="3">Lemon fizz</option><option value="4">Honey glow</option><option value="5">Neon party</option><option value="6">Rainbow</option><option value="7">Cyberpunk</option></select></label>
    <label>Idle effect <select id="effect"><option value="">Leave as is</option><option value="0">None</option><option value="1">Breathing</option><option value="2">Ripple</option><option value="3">Comet</option><option value="4">Spread</option></select></label>
-   <label>Volume <input id="vol" type="range" min="0" max="20" value="10"></label></section>
+   <label id="volL">Volume <input id="vol" type="range" min="0" max="20" value="10"></label></section>
  </aside>
 </div>
 <div id="play" hidden>
@@ -449,6 +449,29 @@ function encodeLight(way, p, c) { // null when this method cannot reach the key
   if (way.enc === 'rgb') return p < 48 || p > 83 ? null : [...PARTY, 0x15, 1, ...RGB[c].flatMap(v => v ? [1, 127] : [0, 0]), 1, p - 48, 0xf7];
   return MSG.light(p, c);
 }
+// TuPTuP TS keyboards (such as the TS01) use a different command set from the TP-01: F0 00, two command bytes,
+// a length, the data, F7. Over Bluetooth they only accept it bare, without the usual Bluetooth MIDI header.
+const isTs = name => /tuptup ts/i.test(name || '');
+const tsCmd = (a, b, data = []) => [0xf0, 0, a, b, data.length, ...data, 0xf7];
+const ts3 = v => [v & 127, v >> 7 & 127, v >> 14 & 127];
+const TS_COLOR = [0, 3, 4, 5, 6, 7, 8, 23]; // our colour numbers -> theirs
+const TS = {
+  hello: () => tsCmd(5, 7), // asks for the firmware version
+  guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
+  allOff: () => tsCmd(4, 9),
+  // One message holds every key that should be lit and replaces the previous set. 30 keys is the limit.
+  lights: map => { const l = [...map].slice(0, 30); return l.length ? tsCmd(5, 14, [l.length, ...l.flatMap(([p, c]) => ts3(TS_COLOR[c] << 7 | p & 127))]) : TS.allOff(); },
+  theme: v => tsCmd(0x2b, 14, [v, ...Array(28).fill(0)]), // zeros mean the keyboard's own colours for that theme
+  effect: v => v ? tsCmd(8, 7, ts3(v - 1)) : null, // 0 is only used to quiet the TP-01, not needed here
+};
+function parseTs(m) {
+  if (m[0] !== 0xf0 || m[1] !== 0 || m.length < 6) return null;
+  const id = m[2] << 8 | m[3], d = m.slice(5, 5 + m[4]);
+  if (id === 0x0507 && d.length >= 4) return { firmware: d.slice(1, 4).join('.') };
+  if (id === 0x050e || id === 0x0409) return { light: d[0] === 1 };
+  return null;
+}
+const tsPackets = msg => { const out = []; for (let i = 0; i < msg.length; i += 16) out.push(Uint8Array.from(msg.slice(i, i + 16))); return out; };
 function parseHello(m) {
   if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
   const d = m.slice(5, 15);
@@ -468,6 +491,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
   constructor(cb) { this.cb = cb; this.run = 0; this.sys = null; }
   push(b) {
     if (!b.length) return;
+    if (!this.sys && b[0] === 0xf0) { if (b[b.length - 1] === 0xf7) this.cb([...b]); return; } // a bare command, no header
     // Some cheap keyboards leave out the timestamp, or the whole Bluetooth MIDI header. Both are recognisable
     // for note messages, because a note status byte is followed directly by data where a second marker belongs.
     const note = s => s >= 0x80 && s <= 0x9f, plain = (o, n) => note(b[o]) && b.length - o === n && [...b.slice(o + 1)].every(v => v < 128);
@@ -545,7 +569,7 @@ F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
   'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
 ];
 
-const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, blePackets, BleDecoder, STARTERS, tempoMap };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -556,25 +580,36 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('kl.' +
 let lo = store.get('lo', 48), hi = store.get('hi', 84), lightShift = store.get('shift', 0);
 
 // ---------- keyboard connection ----------
-const kb = { out: null, kind: '', close: null };
+const kb = { out: null, kind: '', close: null, ts: false };
 let way = C.LIGHT_WAYS.find(w => w.id === store.get('way', 'direct')) || C.LIGHT_WAYS[0];
 const info = {}; // what the keyboard and browser told us, for the light finder's report
-const freshInfo = () => Object.assign(info, { name: '', services: '', props: '', sent: 0, failed: 0, error: '', notes: 0, packets: 0, raw: [], hello: 'no answer', other: [] });
+const freshInfo = () => Object.assign(info, { name: '', services: '', props: '', sent: 0, failed: 0, error: '', notes: 0, packets: 0, raw: [], hello: 'no answer', other: [], litOk: 0, litNo: 0 });
 freshInfo();
 let queue = Promise.resolve();
 function send(msg) { if (kb.out && msg) kb.out(msg); }
+// The TS and TP keyboards need different messages for the same thing. Unsupported ones are skipped.
+function ctl(name, v) { const f = (kb.ts ? C.TS : C.MSG)[name]; if (f) send(f(v)); }
+function guide(on) { if (kb.ts) send(C.TS.guide(on)); else if (way.mode) send(C.MSG[way.mode](on)); }
+const TP_ONLY = ['find1', 'soundL', 'volL'], menus = {};
+function showMenus() {
+  for (const id of TP_ONLY) $(id).hidden = kb.ts;
+  for (const [id, n, label] of [['theme', 6, 'Theme'], ['effect', 3, 'Effect']]) {
+    menus[id] ??= $(id).innerHTML;
+    $(id).innerHTML = kb.ts ? '<option value="">Leave as is</option>' + Array.from({ length: n }, (_, i) => `<option value="${i + 1}">${label} ${i + 1}</option>`).join('') : menus[id];
+  }
+}
 function connected(out, name, kind, close) {
-  kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
+  kb.ts = C.isTs(name); showMenus(); kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
   $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
-  info.name = `${name} (${kind})`; send(C.MSG.hello()); if (way.mode) send(C.MSG[way.mode](true)); send(C.MSG.allOff()); showHeard();
+  info.name = `${name} (${kind})`; ctl('hello'); guide(true); ctl('allOff'); showHeard();
 }
 function disconnected(why) {
   kb.out = kb.close = null; shown.clear();
   $('status').textContent = why || 'Keyboard not connected'; $('status').className = '';
   $('ble').hidden = $('usb').hidden = false; $('drop').hidden = true; showHeard();
 }
-$('drop').onclick = () => { lightsOff(); if (way.mode) send(C.MSG[way.mode](false)); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
+$('drop').onclick = () => { lightsOff(); guide(false); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
 const SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
 // Services cheap Bluetooth chips often use for private commands. Only listed in the report, never written to.
 const OTHER = [0xffe0, 0xfff0, 0xff00, 0xae00, 0xae30, 0x180a, 0x180f].map(n => `0000${n.toString(16)}-0000-1000-8000-00805f9b34fb`).concat('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
@@ -600,9 +635,10 @@ $('ble').onclick = async () => {
       return !fast && ch.writeValueWithResponse ? ch.writeValueWithResponse(p) : ch.writeValue(p);
     };
     dev.addEventListener('gattserverdisconnected', () => disconnected('Keyboard disconnected'), { once: true });
+    const bare = C.isTs(dev.name), careful = bare && pr && pr.write && ch.writeValueWithResponse; // wait for each command to arrive
     connected(msg => {
-      for (const p of C.blePackets(msg, Math.floor(wall()) & 8191))
-        queue = queue.then(() => within(write(p), 1500)).then(() => { info.sent++; }, e => { info.failed++; info.error = e.message; });
+      for (const p of bare ? C.tsPackets(msg) : C.blePackets(msg, Math.floor(wall()) & 8191))
+        queue = queue.then(() => within(careful && msg[0] === 0xf0 ? ch.writeValueWithResponse(p) : write(p), 1500)).then(() => { info.sent++; }, e => { info.failed++; info.error = e.message; });
     },
       dev.name || 'keyboard', 'ble', () => dev.gatt.disconnect());
     listenElsewhere(server, ch, read);
@@ -635,28 +671,39 @@ async function listenElsewhere(server, main, read) {
   } catch { /* the browser cannot list them */ }
 }
 function heard(b, from) {
+  const h = [...b].indexOf(0xf0); if (kb.ts && h >= 0 && (C.parseTs([...b].slice(h)) || {}).light !== undefined) return; // light confirmations are counted, not listed
   info.packets++; info.raw.push(from + [...b].slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')); if (info.raw.length > 6) info.raw.shift();
   showHeard();
 }
 function showHeard() {
   $('heard').textContent = !kb.out ? 'Connect your keyboard, then press a few keys.'
     : info.notes ? `Working. ${info.notes} notes heard, last one ${C.noteName(info.last)}.`
+    : kb.ts && info.litOk ? 'The keyboard is accepting light commands. No piano keys heard yet, so press a few.'
     : info.packets ? 'Something arrived, but Keylight does not understand it yet. Send a screenshot of this box.' : 'Nothing heard yet. Press a few keys.';
-  $('raw').textContent = info.raw.join('\n');
+  $('raw').textContent = [...(kb.ts && kb.out ? [`Firmware: ${info.hello}. Lights: ${info.litOk} accepted, ${info.litNo} refused. Sent: ${info.sent}, failed: ${info.failed}.`] : []), ...info.raw].join('\n');
 }
 function onMidi(m) {
   const st = m[0] & 0xf0;
   if (st === 0x90 && m[2]) { info.notes++; info.last = m[1]; showHeard(); keyDown(m[1], true); }
   else if (st === 0x80 || st === 0x90) keyUp(m[1]);
-  else { const h = C.parseHello(m); if (h) info.hello = `firmware ${h.firmware}`; else if (info.other.length < 6 && m[0] !== 0xb0) info.other.push(m.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. `; }
+  else if (kb.ts) {
+    const r = C.parseTs(m); if (!r) return;
+    if (r.firmware) info.hello = r.firmware; else info[r.light ? 'litOk' : 'litNo']++;
+    showHeard();
+  } else { const h = C.parseHello(m); if (h) info.hello = `firmware ${h.firmware}`; else if (info.other.length < 6 && m[0] !== 0xb0) info.other.push(m.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. `; }
 }
 // Only differences are sent, so Bluetooth is not flooded.
 const shown = new Map(); let sweepId = 0;
 function showLights(want) {
+  if (kb.ts) {
+    if (want.size === shown.size && [...want].every(([p, c]) => shown.get(p) === c)) return;
+    shown.clear(); for (const [p, c] of want) shown.set(p, c);
+    return send(C.TS.lights([...want].map(([p, c]) => [p + lightShift, c])));
+  }
   for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.encodeLight(way, p + lightShift, 0)); shown.delete(p); }
   for (const [p, c] of want) if (shown.get(p) !== c) { send(C.encodeLight(way, p + lightShift, c)); shown.set(p, c); }
 }
-function lightsOff() { if (way.enc !== 'light') showLights(new Map()); shown.clear(); send(C.MSG.allOff()); }
+function lightsOff() { if (!kb.ts && way.enc !== 'light') showLights(new Map()); shown.clear(); ctl('allOff'); }
 const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
 function useWay(w) {
   if (w === way) return;
@@ -711,12 +758,12 @@ async function sweep() {
   for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
   if (id === sweepId) lightsOff();
 }
-$('t1').onclick = needKb(() => { sweepId++; send(C.MSG.effect(0)); showLights(new Map([[60, C.COLOR.green]])); });
+$('t1').onclick = needKb(() => { sweepId++; ctl('effect', 0); showLights(new Map([[60, C.COLOR.green]])); });
 $('t2').onclick = needKb(sweep);
 $('t3').onclick = needKb(() => { sweepId++; lightsOff(); });
 $('shift').value = lightShift; $('shift').onchange = e => { lightsOff(); lightShift = +e.target.value; store.set('shift', lightShift); };
-for (const k of ['sound', 'theme', 'effect']) $(k).onchange = e => { if (e.target.value !== '') needKb(() => send(C.MSG[k](+e.target.value)))(); };
-$('vol').onchange = e => needKb(() => send(C.MSG.volume(+e.target.value)))();
+for (const k of ['sound', 'theme', 'effect']) $(k).onchange = e => { if (e.target.value !== '') needKb(() => ctl(k, +e.target.value))(); };
+$('vol').onchange = e => needKb(() => ctl('volume', +e.target.value))();
 let learn = null;
 const showRange = () => $('range').textContent = `${C.noteName(lo)} to ${C.noteName(hi)}`;
 showRange();
@@ -864,7 +911,7 @@ function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go
 function start() {
   if (finished) setup();
   audioCtx(); if (audio) audio.playbackRate = +$('speed').value;
-  send(C.MSG.effect(0)); // the background glow can hide the guide lights
+  ctl('effect', 0); // the background glow can hide the guide lights
   sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('go').blur(); requestAnimationFrame(frame);
   if (kb.out && !info.notes) setTimeout(() => { if (running && !info.notes) toast('Keylight has not heard your keyboard yet. You can tap the piano on screen. See “Can it hear you?” on the Songs page.'); }, 9000);
 }
@@ -872,7 +919,7 @@ function pause() { running = false; document.body.classList.remove('live'); if (
 $('go').onclick = start;
 $('pause').onclick = () => { if (running) { pause(); over('Paused', '', 'Continue'); } else if (!finished) start(); };
 $('again').onclick = () => { setup(); start(); };
-$('back').onclick = () => { openId++; pause(); if ($('effect').value !== '') send(C.MSG.effect(+$('effect').value)); $('play').hidden = true; $('home').hidden = false; };
+$('back').onclick = () => { openId++; pause(); if ($('effect').value !== '') ctl('effect', +$('effect').value); $('play').hidden = true; $('home').hidden = false; };
 for (const id of ['part', 'wait', 'single', 'ahead', 'guide']) $(id).onchange = setup;
 $('accept').value = store.get('accept', 'any'); $('accept').onchange = () => { store.set('accept', $('accept').value); setup(); };
 $('speed').onchange = () => { if (audio) audio.playbackRate = +$('speed').value; };
@@ -886,7 +933,7 @@ $('seek').onchange = () => {
   if (audio) audio.currentTime = Math.min(songT, audio.duration || songT); showLights(new Map()); render();
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) $('pause').click(); });
-addEventListener('pagehide', () => send(C.MSG.allOff()));
+addEventListener('pagehide', () => ctl('allOff'));
 
 function frame() {
   if (!running) return;
@@ -908,7 +955,7 @@ function frame() {
 function finish() {
   pause(); finished = true;
   over(`${Math.round(game.accuracy() * 100)}% accurate`, `${game.hits} of ${game.total} notes, ${game.wrong} wrong keys, best streak ${game.best}, score ${game.score}.`, 'Play again');
-  if (kb.out) sweep().then(() => { if (finished && $('effect').value !== '') send(C.MSG.effect(+$('effect').value)); });
+  if (kb.out) sweep().then(() => { if (finished && $('effect').value !== '') ctl('effect', +$('effect').value); });
 }
 
 // ---------- drawing ----------
