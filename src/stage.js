@@ -66,6 +66,9 @@ export function createStage(canvas, calm) {
     vec2 w=p*vec2(.35,.6);float s1=fbm(w+vec2(time*.05,-time*.09)),s2=fbm(w*1.9+s1*2.5+vec2(-time*.04,-time*.13));
     float low=smoothstep(3.2,-1.6,p.y);vec3 smoke=sky*(.35+1.5*s1)+mix(a,b,s2)*pow(s2,2.5)*(.35+1.3*low)*(.7+.9*bass+.5*beat);
     vec3 c=smoke+a*.55*exp(-abs(r-1.25)*2.6)*(.35+bass+beat*.4);
+    // a far range on the horizon, sharp peaks in two layers
+    for(int i=0;i<2;i++){float k=float(i),x=p.x*(1.1+k*.9)+k*3.7+20.,s=0.,amp=1.;for(int o=0;o<4;o++){float id=floor(x);s+=amp*max(0.,1.-abs(fract(x)-.5)*2.)*(.35+.65*hash(vec2(id,k+float(o))));x=x*2.17+1.3;amp*=.42;}
+    float top=-1.15+s*(.95-k*.3)+smoothstep(1.,3.5,abs(p.x))*.35;float in1=smoothstep(.012,-.012,p.y-top);c=mix(c,sky*(.55-k*.3)+a*.10*smoothstep(-.6,.0,p.y-top)*(1.-k),in1);c+=mix(a,b,.3)*smoothstep(.03,.0,abs(p.y-top))*(.35-k*.15);}
     // the portal: the music's picture behind twelve cracked shards, one per note
     float jag=fbm(vec2(g*6.,1.))*.10+fbm(vec2(g*17.,time*.6))*.09;float rim=1.18+jag*.6;float inside=smoothstep(rim,rim-.03,r);
     float pa=g/6.28318*12.+.5+(noise(vec2(r*5.,floor(g/6.28318*12.+.5)*3.))-.5)*.16*smoothstep(.25,.7,r);float pi=mod(floor(pa),12.);vec4 on=petal[int(pi)];
@@ -84,16 +87,28 @@ export function createStage(canvas, calm) {
     float crack=smoothstep(.085,.0,d2-d1),halo=smoothstep(.5,.0,d2-d1);float flow=.5+.7*noise(p*1.4-vec2(0.,time*.5));float near=smoothstep(1.,.3,vUv.y)*smoothstep(.02,.3,vUv.y);
     vec3 hotc=mix(a,vec3(1.,.55,.12),.45);hotc=mix(hotc,vec3(1.,.50,.12),over*.6);
     vec3 c=sky*.30*(.4+noise(p*5.))+hotc*(crack*(.75+bass*1.2+heat*.5)+halo*halo*.16)*flow*(.35+.65*near);gl_FragColor=vec4(c,1.);}`), 0, -4, -28);
-  const N = 22, spire = new THREE.CylinderGeometry(0.1, 0.62, 1, 7, 9).translate(0, 0.5, 0); { const p = spire.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i), k = Math.round(y * 9), h = Math.sin(k * 12.9) * 0.10, g = Math.sin(k * 7.1 + 2) * 0.10, j = 1 + 0.24 * Math.sin(k * 5.3 + Math.atan2(p.getX(i), p.getZ(i)) * 2); p.setX(i, p.getX(i) * j + h * y); p.setZ(i, p.getZ(i) * j + g * y); } spire.computeVertexNormals(); }
-  const pipes = new THREE.InstancedMesh(spire, new THREE.ShaderMaterial({ uniforms: U,
-    vertexShader: 'varying vec3 vP,vC,vN;varying float vH,vZ;void main(){vP=position;vN=mat3(instanceMatrix)*(normal/vec3(3.,12.,3.));vC=instanceColor;vH=length(instanceMatrix[1].xyz);vec4 m=modelViewMatrix*instanceMatrix*vec4(position,1.);vZ=-m.z;gl_Position=projectionMatrix*m;}',
+  // hell's mountains: four cuts of rock, each a few jagged spikes grown together, used at many sizes, turns and leans
+  const rnd = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+  const rock = (spikes, seed) => { const pos = [];
+    spikes.forEach(([x, z, h, rad, lx, lz, bend = 1], si) => { const K = 6, L = 8, at = (l, k) => { const u = l / L, y = l && l < L ? u + (rnd(seed + si * 31 + l * 7 + k * 3) - 0.5) * 0.09 : u, w = rad * (1 - u) ** 0.85 * (l < L ? 0.62 + 0.76 * rnd(seed + si * 17 + l * 5 + (k % K) * 11) : 0), g = (k % K) / K * Math.PI * 2 + (l % 2) * 0.35; return [x + lx * y ** bend + Math.sin(g) * w, y * h, z + lz * y ** bend + Math.cos(g) * w]; };
+      for (let l = 0; l < L; l++) for (let k = 0; k < K; k++) { const A = at(l, k), B = at(l, k + 1), C = at(l + 1, k), D = at(l + 1, k + 1); pos.push(...A, ...B, ...C); if (l < L - 1) pos.push(...B, ...D, ...C); } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; }; // no shared corners, so every face stays flat and sharp
+  const CUTS = [
+    rock([[0, 0, 1, 0.62, 0.1, 0], [0.42, 0.2, 0.58, 0.36, 0.22, 0.1], [-0.45, 0.1, 0.42, 0.34, -0.25, 0], [0.05, 0.5, 0.33, 0.3, 0, 0.25]], 3), // a peak with shoulders
+    rock([[0, 0, 1, 0.34, -0.12, 0.05], [0.24, 0.12, 0.3, 0.2, 0.2, 0]], 41), // a needle
+    rock([[0, 0, 1, 0.46, 0.85, 0, 2.6], [-0.2, 0.2, 0.62, 0.32, 0.62, 0.1, 2.4], [0.1, -0.3, 0.36, 0.26, 0.4, -0.1, 2]], 77), // claws
+    rock([[-0.3, 0, 0.86, 0.3, -0.4, 0], [0.12, 0.15, 1, 0.3, 0.12, 0.1], [0.45, -0.1, 0.68, 0.28, 0.5, 0], [-0.05, 0.42, 0.5, 0.24, -0.1, 0.4], [-0.55, 0.25, 0.38, 0.22, -0.4, 0.1]], 113), // a crown of thorns
+  ];
+  const N = 22, peaks = Array.from({ length: N * 2 }, (_, i) => { const j = i >> 1, side = i % 2 ? 1 : -1, far = rnd(i + 5) > 0.55, cut = Math.floor(rnd(i * 3 + 2) * 4), tall = rnd(i * 7 + 1);
+    const h = (far ? 9 : 4.5) + tall ** 1.6 * (far ? 15 : 10), wide = (cut === 1 ? 2.6 : 3.1) + rnd(i + 90) * (far ? 3.2 : 1.1); return { j, side, cut, h, wide, x: side * ((far ? 13 : 9.1) + rnd(i + 60) * 1.8), z: 1.5 - j * 2.15 + rnd(i + 30) * 1.4, turn: cut === 2 ? (side > 0 ? Math.PI : 0) + (rnd(i + 9) - 0.5) * 1.6 : rnd(i + 9) * 6.28, lean: (rnd(i + 14) - 0.6) * 0.22 }; });
+  const stone = new THREE.ShaderMaterial({ uniforms: U, side: THREE.DoubleSide,
+    vertexShader: 'varying vec3 vP,vC,vN;varying float vH,vZ;void main(){vP=position;vN=mat3(instanceMatrix)*(normal/vec3(3.,10.,3.));vC=instanceColor;vH=length(instanceMatrix[1].xyz);vec4 m=modelViewMatrix*instanceMatrix*vec4(position,1.);vZ=-m.z;gl_Position=projectionMatrix*m;}',
     fragmentShader: `uniform vec3 a,b,sky;uniform float over,beat;varying vec3 vP,vC,vN;varying float vH,vZ;${NOISE}void main(){float y=vP.y*vH,side=vC.g;vec3 n=normalize(vN);
     float an=atan(vP.x,vP.z)*1.6+vC.b*9.;vec2 q=vec2(an,y*.42);vec2 w=q*1.5+vec2(fbm(q*1.3+vC.b*7.),fbm(q*1.3+4.))*1.5;float vein=abs(fbm(w)-.5);float cr=smoothstep(.045,.0,vein),halo=smoothstep(.16,.0,vein);
     float lv=vC.r*vH*1.15;float fill=smoothstep(lv+1.2,lv-1.2,y);vec3 g=mix(a,b,clamp(cr*.8+.1,0.,1.));g=mix(g,vec3(1.,.55,.16),over*.6);
     vec3 rock=(sky*.55+vec3(.030,.026,.030))*(.4+1.1*fbm(q*4.));vec3 c=rock*(.35+1.2*max(0.,dot(n,normalize(vec3(-side,.35,.5)))))+a*pow(max(0.,dot(n,vec3(-side*.8,0.,-.6))),2.)*(.06+.10*beat);
-    c+=g*(cr*.85+halo*.12)*(.05+.95*fill)*(1.-over*.35);c+=mix(a,b,.3)*smoothstep(3.,0.,y)*.14;gl_FragColor=vec4(mix(sky*.6,c,smoothstep(80.,20.,vZ)),1.);}` }), N * 2);
-  pipes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 6), 3); pipes.frustumCulled = false; scene.add(pipes);
-  const pipeAt = i => { const j = i >> 1, side = i % 2 ? 1 : -1, row = j % 2; return { j, side, x: side * (9.8 + row * 2.6), z: 1 - j * 2.15, h: 7.5 + 7 * Math.abs(Math.sin(j * 1.72 + 0.5)) + row * 5 }; };
+    c+=g*(cr*.85+halo*.12)*(.05+.95*fill)*(1.-over*.35);c+=mix(a,b,.3)*smoothstep(3.,0.,y)*.14;gl_FragColor=vec4(mix(sky*.6,c,smoothstep(80.,20.,vZ)),1.);}` });
+  const mounts = CUTS.map((g, c) => { const own = peaks.filter(q => q.cut === c), m = new THREE.InstancedMesh(g, stone, Math.max(1, own.length)); m.count = own.length; m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, own.length) * 3), 3); m.frustumCulled = false; scene.add(m); return { m, own }; });
 
   // ---------- highway ----------
   const road = add(new THREE.PlaneGeometry(HALF * 2, LONG).rotateX(-Math.PI / 2), null, 0, 0, -LONG / 2);
@@ -249,18 +264,17 @@ export function createStage(canvas, calm) {
 
     // fire: jets on the beat in a drop, rows along the rails when the streak is hot
     const jet = drop && last.bar ? Math.exp(-(s.t - last.t) * 2.2) * 1.3 : 0, jets = Math.max(jet, u.over.value * (0.75 + 0.25 * u.beat.value));
-    for (let i = 0; i < SIDE; i++) { const q = pipeAt(i + (i >> 1) * 2 + 2); setFlame(i, q.x - q.side * 0.6, q.h - 5, q.z, 4.5, 11, jets, u.over.value > 0.5 ? [1, 0.42, 0.06] : null); }
+    for (let i = 0; i < SIDE; i++) { const q = peaks[i + (i >> 1) * 2 + 2]; setFlame(i, q.x, q.h - 5.4, q.z, 4.5, 11, jets, u.over.value > 0.5 ? [1, 0.42, 0.06] : null); }
     for (let i = 0; i < RAIL; i++) setFlame(SIDE + i, (i % 2 ? 1 : -1) * (HALF + 0.25), 0, -0.4 - (i >> 1) * 1.9, 1.7, 1.5 + 2 * u.heat.value + u.over.value * 1.2, Math.max(0, u.heat.value * 1.15 - (i >> 1) * 0.055) * (0.85 + 0.25 * u.beat.value), u.over.value > 0.5 ? [1, 0.42, 0.06] : null);
     let glow = jets * 8 + u.heat.value * 5;
     for (let i = FREE; i < F; i++) { const f = flames[i]; if (!f.on) continue; const k = (T - f.born) / f.life; if (k >= 1) { f.on = false; fPow.setX(i, 0); continue; } const p = Math.min(1, k * 9) * (1 - k) ** 0.8; setFlame(i, f.x, 0, f.z, f.w * (0.8 + k * 0.4), f.h * (0.55 + 0.6 * k), p, f.tint); glow += p * 5; }
     for (const x of [fPos, fSize, fPow, fTint]) x.needsUpdate = true; fireLight.intensity = ease(fireLight.intensity, Math.min(28, glow), 18);
     for (const w of waves) { const k = (T - w.userData.born) / 0.4; w.visible = k < 1; if (w.visible) { w.scale.setScalar(0.6 + k * 3.2); w.material.opacity = 1 - k; } }
 
-    for (let i = 0; i < N * 2; i++) {
-      const q = pipeAt(i), v = s.levels ? s.levels[2 + q.j * 2] / 255 : 0.25 + 0.15 * Math.sin(T * 2 + q.j) + u.beat.value * 0.4;
-      E.set(0, i * 2.4, -q.side * 0.07); Q.setFromEuler(E); M.compose(V.set(q.x, -4.3, q.z), Q, V2.set(3.1, q.h, 3.1)); pipes.setMatrixAt(i, M); pipes.instanceColor.setXYZ(i, v, q.side, (i * 0.37) % 1);
-    }
-    pipes.instanceMatrix.needsUpdate = pipes.instanceColor.needsUpdate = true;
+    for (const { m, own } of mounts) { own.forEach((q, i) => {
+      const v = s.levels ? s.levels[2 + q.j * 2] / 255 : 0.25 + 0.15 * Math.sin(T * 2 + q.j) + u.beat.value * 0.4;
+      E.set(0, q.turn, q.lean * q.side); Q.setFromEuler(E); M.compose(V.set(q.x, -4.3, q.z), Q, V2.set(q.wide, q.h, q.wide)); m.setMatrixAt(i, M); m.instanceColor.setXYZ(i, v, q.side, (q.x * 7.3 % 1 + 1) % 1);
+    }); m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
     for (const q of u.petal.value) q.w = Math.max(0, q.w - dt * 1.6);
     for (const p of s.held) { const c = amber, q = u.petal.value[p % 12]; q.set(c.r, c.g, c.b, Math.max(q.w, 0.7)); }
 
