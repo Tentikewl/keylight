@@ -8,12 +8,12 @@ const { chromium } = require('playwright'), assert = require('assert'), fs = req
   p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
   await p.addInitScript(() => {
     window.sent = []; const inp = { id: 'i', name: 'TupTup TS01-MIDI', state: 'connected' };
-    const emit = d => inp.onmidimessage && inp.onmidimessage({ data: Uint8Array.from(d) }); window.emit = emit; window.robot = true;
+    const keys = { id: 'k', name: 'SAM5704', state: 'connected' }; const emit = d => keys.onmidimessage && keys.onmidimessage({ data: Uint8Array.from(d) }); window.emit = emit; window.robot = true;
     const out = { id: 'o', name: 'TupTup TS01-MIDI', state: 'connected', send(m) { sent.push([...m]);
       if (m[0] === 0xf0 && m[2] === 0x5e) setTimeout(() => emit([0xf0, 0, 0x5e, 1, 0x11, 1, 0, 0, 0, 0, 0, 1, 0, 2, 88, 0xf7]));
       if (robot && m[0] === 0xa1 && m[2] === 2) setTimeout(() => { emit([0x90, m[1], 90]); emit([0x80, m[1], 0]); }, 30); } };
     window.realMidi = 'requestMIDIAccess' in navigator;
-    navigator.requestMIDIAccess = async () => ({ inputs: new Map([['i', inp]]), outputs: new Map([['o', out]]) });
+    navigator.requestMIDIAccess = async () => ({ inputs: new Map([['i', inp], ['k', keys]]), outputs: new Map([['o', out]]) });
   });
   await p.goto('file://' + require('path').resolve(__dirname, '../index.html'));
   console.log('file:// secure:', await p.evaluate(() => [isSecureContext, realMidi, 'bluetooth' in navigator]));

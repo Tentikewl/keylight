@@ -27,6 +27,7 @@ aside section{background:var(--panel);border-radius:12px;padding:16px;margin-bot
 aside label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:15px}
 aside select,aside button{background:var(--bg)}aside select{max-width:180px}
 #log{font:13px/1.5 ui-monospace,monospace;color:var(--dim);min-height:20px;overflow-wrap:anywhere}
+#finder{border-top:1px solid var(--line);padding-top:12px;margin-bottom:12px}#report{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0;user-select:text}aside button.main{background:var(--warm)}
 #play{height:100%;display:flex;flex-direction:column}
 .bar{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding:8px 16px}
 .bar label{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--dim)}.bar select{max-width:230px}
@@ -54,8 +55,9 @@ aside select,aside button{background:var(--bg)}aside select{max-width:180px}
   <ul id="songs"></ul>
  </div>
  <aside>
-  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green.</p>
-   <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button></div>
+  <section><h2>Check the lights</h2><p>Do this first. Middle C should light up green. If it does not, tap Find my lights.</p>
+   <div class="row"><button id="t1">Light middle C</button><button id="t2">Colour sweep</button><button id="t3">All off</button><button id="find1" class="main">Find my lights</button></div>
+   <div id="finder" hidden><h2 id="fh"></h2><p id="fp"></p><div class="row"><button id="fyes" class="main">Yes, lit up</button><button id="fno">No, nothing</button><button id="fagain">Repeat</button><button id="fstop">Stop</button><button id="fcopy" hidden>Refresh</button></div><pre id="report" hidden></pre></div>
    <label>Lights are off by <select id="shift"><option value="0">nothing</option><option value="12">1 octave too low</option><option value="24">2 octaves too low</option><option value="-12">1 octave too high</option><option value="-24">2 octaves too high</option></select></label>
    <div id="log">Keys you press will show here.</div></section>
   <section><h2>Your keyboard</h2>

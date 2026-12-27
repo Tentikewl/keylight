@@ -6,36 +6,51 @@ let lo = store.get('lo', 48), hi = store.get('hi', 84), lightShift = store.get('
 
 // ---------- keyboard connection ----------
 const kb = { out: null, kind: '', close: null };
+let way = C.LIGHT_WAYS.find(w => w.id === store.get('way', 'direct')) || C.LIGHT_WAYS[0];
+const info = {}; // what the keyboard and browser told us, for the light finder's report
+const freshInfo = () => Object.assign(info, { name: '', services: '', props: '', sent: 0, failed: 0, error: '', notes: 0, hello: 'no answer', other: [] });
+freshInfo();
 let queue = Promise.resolve();
 function send(msg) { if (kb.out) kb.out(msg); }
 function connected(out, name, kind, close) {
   kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
   $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
-  send(C.MSG.hello()); send(C.MSG.allOff());
+  info.name = `${name} (${kind})`; send(C.MSG.hello()); if (way.mode) send(C.MSG[way.mode](true)); send(C.MSG.allOff());
 }
 function disconnected(why) {
   kb.out = kb.close = null; shown.clear();
   $('status').textContent = why || 'Keyboard not connected'; $('status').className = '';
   $('ble').hidden = $('usb').hidden = false; $('drop').hidden = true;
 }
-$('drop').onclick = () => { send(C.MSG.allOff()); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
+$('drop').onclick = () => { lightsOff(); if (way.mode) send(C.MSG[way.mode](false)); const c = kb.close; queue.then(() => { c && c(); disconnected(); }); };
 const SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700', CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
+// Services cheap Bluetooth chips often use for private commands. Only listed in the report, never written to.
+const OTHER = [0xffe0, 0xfff0, 0xff00, 0xae00, 0xae30, 0x180a, 0x180f].map(n => `0000${n.toString(16)}-0000-1000-8000-00805f9b34fb`).concat('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('no reply from Bluetooth')), ms))]);
 $('ble').onclick = async () => {
   if (!navigator.bluetooth) return toast('This browser has no Bluetooth access. Use Chrome on a computer or Android phone, or Bluefy on iPhone.');
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'Tu' }, { namePrefix: 'TS' }, { namePrefix: 'TP' }], optionalServices: [SVC] });
-    $('status').textContent = 'Connecting…';
-    const ch = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'Tu' }, { namePrefix: 'TS' }, { namePrefix: 'TP' }], optionalServices: [SVC, ...OTHER] });
+    $('status').textContent = 'Connecting…'; freshInfo();
+    const server = await dev.gatt.connect(), ch = await (await server.getPrimaryService(SVC)).getCharacteristic(CHR);
     const dec = new C.BleDecoder(onMidi);
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; dec.push(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); });
     await ch.startNotifications();
-    // Some browsers (Bluefy on iPhone) may only have the older writeValue, or no properties list.
-    const quick = !ch.properties || ch.properties.writeWithoutResponse !== false;
-    const write = p => quick && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(p) : ch.writeValueWithResponse && !quick ? ch.writeValueWithResponse(p) : ch.writeValue(p);
+    const pr = ch.properties; info.props = pr ? ['read', 'write', 'writeWithoutResponse', 'notify'].filter(k => pr[k]).join(' ') : 'not reported';
+    // Some browsers may only have the older writeValue, or no properties list.
+    const write = p => {
+      const fast = way.write !== 'ack' && (!pr || pr.writeWithoutResponse !== false);
+      if (fast && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(p);
+      return !fast && ch.writeValueWithResponse ? ch.writeValueWithResponse(p) : ch.writeValue(p);
+    };
     dev.addEventListener('gattserverdisconnected', () => disconnected('Keyboard disconnected'), { once: true });
-    connected(msg => { for (const p of C.blePackets(msg, Math.floor(wall()) & 8191)) queue = queue.then(() => write(p)).catch(() => {}); },
+    connected(msg => {
+      for (const p of C.blePackets(msg, Math.floor(wall()) & 8191))
+        queue = queue.then(() => within(write(p), 1500)).then(() => { info.sent++; }, e => { info.failed++; info.error = e.message; });
+    },
       dev.name || 'keyboard', 'ble', () => dev.gatt.disconnect());
+    if (server.getPrimaryServices) within(server.getPrimaryServices(), 4000).then(l => { info.services = l.map(s => String(s.uuid).replace(/^0000|-0000-1000-8000-00805f9b34fb$/g, '')).join(', '); }).catch(() => { info.services = 'could not list'; });
   } catch (e) { disconnected(); if (e.name !== 'NotFoundError') toast('Bluetooth failed: ' + e.message + '. Close the TuPTuP app on every phone nearby and try again.'); }
 };
 $('usb').onclick = async () => {
@@ -43,35 +58,73 @@ $('usb').onclick = async () => {
   try {
     let acc, sysex = true;
     try { acc = await navigator.requestMIDIAccess({ sysex: true }); } catch { sysex = false; acc = await navigator.requestMIDIAccess(); }
-    const pickPort = m => { const l = [...m.values()].filter(p => p.state === 'connected' && !/through/i.test(p.name)); return l.find(p => /tup|ts-?01|tp-?01|xinghai|sam57/i.test(p.name)) || l[0]; };
-    const i = pickPort(acc.inputs), o = pickPort(acc.outputs);
-    if (!i) return toast('No USB keyboard found. Use a cable that carries data, not a charge-only one.');
-    i.onmidimessage = e => onMidi([...e.data]);
-    acc.onstatechange = e => { if (e.port.id === i.id && e.port.state === 'disconnected') disconnected('Keyboard unplugged'); };
-    connected(msg => { if (o && (sysex || msg[0] !== 0xf0)) try { o.send(msg); } catch {} }, i.name, 'usb', () => { i.onmidimessage = null; acc.onstatechange = null; });
+    // The TS01 shows up as two ports: "TupTup TS01-MIDI" and "SAM5704", with the keys on the second. Use both.
+    const ports = m => { const l = [...m.values()].filter(p => p.state === 'connected' && !/through/i.test(p.name)), ours = l.filter(p => /tup|ts-?01|tp-?01|xinghai|sam57/i.test(p.name)); return ours.length ? ours : l.slice(0, 1); };
+    const ins = ports(acc.inputs), outs = ports(acc.outputs);
+    if (!ins.length) return toast('No USB keyboard found. Use a cable that carries data, not a charge-only one.');
+    freshInfo(); const o = outs.length;
+    for (const i of ins) i.onmidimessage = e => onMidi([...e.data]);
+    acc.onstatechange = e => { if (ins.some(i => i.id === e.port.id) && e.port.state === 'disconnected') disconnected('Keyboard unplugged'); };
+    connected(msg => { if (sysex || msg[0] !== 0xf0) for (const p of outs) try { p.send(msg); info.sent++; } catch (e) { info.failed++; info.error = e.message; } }, ins.map(i => i.name).join(' + '), 'usb', () => { for (const i of ins) i.onmidimessage = null; acc.onstatechange = null; });
     if (!o) toast('Connected, but this keyboard does not accept messages over USB, so lights will not work. Try Bluetooth.');
   } catch (e) { toast('USB MIDI failed: ' + e.message); }
 };
 function onMidi(m) {
   const st = m[0] & 0xf0;
-  if (st === 0x90 && m[2]) keyDown(m[1], true);
+  if (st === 0x90 && m[2]) { info.notes++; keyDown(m[1], true); }
   else if (st === 0x80 || st === 0x90) keyUp(m[1]);
-  else { const h = C.parseHello(m); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. It understands the light commands.`; }
+  else { const h = C.parseHello(m); if (h) info.hello = `firmware ${h.firmware}`; else if (info.other.length < 6 && m[0] !== 0xb0) info.other.push(m.slice(0, 20).map(x => x.toString(16).padStart(2, '0')).join(' ')); if (h) $('log').textContent = `Keyboard answered: firmware ${h.firmware}, battery ${h.battery}%. `; }
 }
 // Only differences are sent, so Bluetooth is not flooded.
-const shown = new Map();
+const shown = new Map(); let sweepId = 0;
 function showLights(want) {
-  for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.MSG.light(p + lightShift, 0)); shown.delete(p); }
-  for (const [p, c] of want) if (shown.get(p) !== c) { send(C.MSG.light(p + lightShift, c)); shown.set(p, c); }
+  for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.encodeLight(way, p + lightShift, 0)); shown.delete(p); }
+  for (const [p, c] of want) if (shown.get(p) !== c) { send(C.encodeLight(way, p + lightShift, c)); shown.set(p, c); }
 }
-function lightsOff() { shown.clear(); send(C.MSG.allOff()); }
-let sweepId = 0;
+function lightsOff() { if (way.enc === 'note') showLights(new Map()); shown.clear(); send(C.MSG.allOff()); }
+const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
+function useWay(w) {
+  if (w === way) return;
+  lightsOff(); if (way.mode) send(C.MSG[way.mode](false));
+  way = w; if (way.mode) send(C.MSG[way.mode](true));
+}
+
+// ---------- light finder ----------
+let step = -1; const answers = [];
+const FINAL = 'direct';
+async function tryWay() {
+  const id = ++sweepId, w = C.LIGHT_WAYS[step], nap = ms => new Promise(r => setTimeout(r, ms));
+  $('fh').textContent = `Test ${step + 1} of ${C.LIGHT_WAYS.length}`; $('fp').textContent = 'Watch the keyboard. Did any keys light up?';
+  $('fyes').hidden = $('fno').hidden = $('fagain').hidden = $('fstop').hidden = false; $('report').hidden = $('fcopy').hidden = true;
+  useWay(w); await nap(250); if (id !== sweepId) return;
+  if (w.effect) { send(C.MSG.theme(6)); send(C.MSG.effect(2)); return; }
+  // Every C and G across the keyboard, so an octave mix-up cannot hide a working light.
+  for (const c of [2, 1, 3]) { const m = new Map(); for (let p = 36; p <= 96; p++) if (p % 12 === 0 || p % 12 === 7) m.set(p, c); showLights(m); await nap(900); if (id !== sweepId) return; }
+  lightsOff();
+}
+$('find1').onclick = needKb(() => { answers.length = 0; step = 0; $('finder').hidden = false; tryWay(); });
+$('fagain').onclick = needKb(() => tryWay());
+$('fno').onclick = needKb(() => { answers.push(`${C.LIGHT_WAYS[step].id}: no`); if (++step < C.LIGHT_WAYS.length) tryWay(); else endFinder(null); });
+$('fyes').onclick = needKb(() => { const w = C.LIGHT_WAYS[step]; answers.push(`${w.id}: YES`); endFinder(w); });
+$('fstop').onclick = () => endFinder(null);
+function endFinder(w) {
+  sweepId++; lightsOff(); if (w && w.effect) send(C.MSG.effect(0));
+  const good = w && !w.effect ? w : null;
+  useWay(good || C.LIGHT_WAYS.find(x => x.id === FINAL)); store.set('way', way.id);
+  $('fh').textContent = good ? 'Found it' : w ? 'Partly working' : 'No lights yet';
+  $('fp').textContent = good ? 'Saved. Now press Light middle C. If the wrong key lights, change the octave menu below.' : 'Press a few piano keys, then tap Refresh and send a screenshot of this report.';
+  $('fyes').hidden = $('fno').hidden = $('fagain').hidden = $('fstop').hidden = true; $('fcopy').hidden = $('report').hidden = false; showReport();
+}
+function showReport() {
+  $('report').textContent = [`Keyboard: ${info.name}`, `Hello: ${info.hello}`, `Notes received: ${info.notes}`, `Messages: ${info.sent} sent, ${info.failed} failed${info.error ? ` (${info.error})` : ''}`,
+    `Channel: ${info.props || 'USB'}`, `Services: ${info.services || 'none listed'}`, `Tests: ${answers.join(', ') || 'none'}`, `Other data: ${info.other.join(' | ') || 'none'}`].join('\n');
+}
+$('fcopy').onclick = showReport;
 async function sweep() {
   const id = ++sweepId;
   for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
   if (id === sweepId) lightsOff();
 }
-const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
 $('t1').onclick = needKb(() => { sweepId++; showLights(new Map([[60, C.COLOR.green]])); });
 $('t2').onclick = needKb(sweep);
 $('t3').onclick = needKb(() => { sweepId++; lightsOff(); });

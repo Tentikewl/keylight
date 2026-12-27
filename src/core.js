@@ -337,8 +337,22 @@ const MSG = {
   light: (p, c) => c ? [0xa1, p & 127, c] : [0xa0, p & 127, 0],
   allOff: () => [0xa0, 0, 0],
   hello: () => cmd(0x5e, 1, 1, 0x11),
+  followMode: on => cmd(0x71, 1, on ? 1 : 0, 0x11), playMode: on => cmd(0x72, 1, on ? 1 : 0, 0x11),
   theme: v => cmd(1, 1, v), effect: v => cmd(1, 2, v), volume: v => cmd(2, 1, v), sound: v => cmd(2, 2, v),
 };
+// Ways a keyboard might accept "light this key". The light finder tries them in order.
+// write: how Bluetooth delivers it. enter/leave: a mode the keyboard must be in first.
+const LIGHT_WAYS = [
+  { id: 'direct', name: 'direct light command', enc: 'light', write: 'fast' },
+  { id: 'direct-ack', name: 'direct light command, confirmed', enc: 'light', write: 'ack' },
+  { id: 'follow', name: 'follow-the-lights mode', enc: 'light', write: 'fast', mode: 'followMode' },
+  { id: 'follow-ack', name: 'follow-the-lights mode, confirmed', enc: 'light', write: 'ack', mode: 'followMode' },
+  { id: 'play', name: 'play mode', enc: 'light', write: 'fast', mode: 'playMode' },
+  { id: 'note', name: 'plain notes', enc: 'note', ch: 0, write: 'fast' },
+  { id: 'note16', name: 'plain notes, channel 16', enc: 'note', ch: 15, write: 'fast' },
+  { id: 'effect', name: 'whole-keyboard light effect', enc: 'light', write: 'fast', effect: true },
+];
+const encodeLight = (way, p, c) => way.enc === 'note' ? (c ? [0x90 | way.ch, p & 127, 20 + c] : [0x80 | way.ch, p & 127, 0]) : MSG.light(p, c);
 function parseHello(m) {
   if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
   const d = m.slice(5, 15);
@@ -428,6 +442,6 @@ F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
   'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
 ];
 
-const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, blePackets, BleDecoder, STARTERS, tempoMap };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
