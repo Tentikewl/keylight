@@ -44,5 +44,8 @@ if (require.main === module) (async () => {
   assert.deepEqual(C.encodeLight(C.LIGHT_WAYS[3], 60, 2), [0xf0, 5, 0x30, 0x7f, 0x7f, 0x20, 0, 0x71, 1, 60, 5, 0xf7]);
   assert.deepEqual(C.encodeLight(C.LIGHT_WAYS[4], 60, 1), [0xf0, 5, 0x30, 0x7f, 0x7f, 0x20, 0, 0x15, 1, 1, 127, 0, 0, 0, 0, 1, 12, 0xf7]); assert.equal(C.encodeLight(C.LIGHT_WAYS[4], 40, 1), null);
   got.length = 0; d.push([0x80, 0x80, 0x90, 60, 1, 0x81, 62, 1]); assert.deepEqual(got, [[0x90, 60, 1], [0x90, 62, 1]]);
+  for (const p of [[0x90, 60, 80], [0x80, 0x90, 60, 80], [0x80, 0x81, 0x90, 60, 80]]) { got.length = 0; new C.BleDecoder(m => got.push(m)).push(Uint8Array.from(p)); assert.deepEqual(got, [[0x90, 60, 80]]); }
+  const o8 = new C.Game([{ t: 1, d: 1, pitch: 60 }], { accept: 'octave' }); assert(!o8.press(74, 1, 0)); assert(o8.press(72, 1, 0)); assert(o8.done);
+  const ak = new C.Game([{ t: 1, d: 1, pitch: 60 }, { t: 1, d: 1, pitch: 64 }], { accept: 'any' }); assert(ak.press(41, 1, 0)); assert.equal(ak.hits, 2); assert(ak.done);
   console.log('core tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -287,9 +287,9 @@ function groupNotes(notes, single) { // chords: starts within 30 ms belong toget
 // ---------- game ----------
 const COLOR = { off: 0, red: 1, green: 2, blue: 3, yellow: 4, purple: 5, cyan: 6, white: 7 };
 class Game {
-  constructor(notes, { wait = true, single = false, ahead = false, win = 0.18 } = {}) {
+  constructor(notes, { wait = true, single = false, ahead = false, accept = 'exact', win = 0.18 } = {}) {
     this.groups = groupNotes(notes, single);
-    Object.assign(this, { wait, ahead, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map() });
+    Object.assign(this, { wait, ahead, accept, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map() });
     this.total = this.groups.reduce((s, g) => s + g.notes.length, 0);
   }
   get next() { return this.groups[this.idx]; }
@@ -308,11 +308,14 @@ class Game {
   press(pitch, t, wall) {
     for (let i = this.idx; i < this.groups.length && this.groups[i].t - t <= (this.wait ? 0.4 : this.win); i++) {
       if (this.wait && i > this.idx) break; // wait mode is strictly in order
-      const n = this.groups[i].notes.find(n => n.pitch === pitch && !n.state);
+      const left = this.groups[i].notes.filter(n => !n.state);
+      const n = left.find(n => n.pitch === pitch) || (this.accept !== 'exact' && left.find(n => (n.pitch - pitch) % 12 === 0)) || (this.accept === 'any' && left[0]);
       if (!n) continue;
+      // With "any key", one press plays the whole chord.
+      if (this.accept === 'any') for (const o of left) if (o !== n) { o.state = 1; this.hits++; this.dark.set(o.pitch, wall + 90); }
       n.state = 1; this.hits++; this.streak++; this.best = Math.max(this.best, this.streak);
       this.score += 50 * Math.min(4, 1 + Math.floor(this.streak / 10));
-      this.dark.set(pitch, wall + 90); // brief dark gap, so a repeated key visibly lights again
+      this.dark.set(n.pitch, wall + 90); // brief dark gap, so a repeated key visibly lights again
       this.update(t);
       return true;
     }
@@ -380,7 +383,13 @@ function blePackets(msg, ms, max = 20) {
 class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
   constructor(cb) { this.cb = cb; this.run = 0; this.sys = null; }
   push(b) {
-    if (!b.length || !(b[0] & 128)) return;
+    if (!b.length) return;
+    // Some cheap keyboards leave out the timestamp, or the whole Bluetooth MIDI header. Both are recognisable
+    // for note messages, because a note status byte is followed directly by data where a second marker belongs.
+    const note = s => s >= 0x80 && s <= 0x9f, plain = (o, n) => note(b[o]) && b.length - o === n && [...b.slice(o + 1)].every(v => v < 128);
+    if (!this.sys && plain(0, 3)) return this.cb([...b]);
+    if (!this.sys && b[0] & 128 && plain(1, 4 - 1)) return this.cb([...b.slice(1)]);
+    if (!(b[0] & 128)) return;
     let i = 1, data = [];
     const need = s => (s & 0xf0) === 0xc0 || (s & 0xf0) === 0xd0 ? 1 : 2;
     while (i < b.length) {

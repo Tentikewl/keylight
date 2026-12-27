@@ -22,5 +22,7 @@ async function finder(b) {
    window.key = p => cb({ target: { value: new DataView(Uint8Array.from([128, 128, 0x90, p, 80]).buffer) } });
    Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }) }), disconnect() {} } }) } }); }, old);
   await p.goto('file://' + require('path').resolve(__dirname, '../index.html')); await p.click('#ble'); await p.waitForSelector('#status.on'); await p.click('#t1'); await p.waitForTimeout(100);
-  assert(await p.evaluate(() => sent.some(m => m.slice(2).join() === '161,60,2'))); await p.evaluate(() => key(64)); assert.equal(await p.textContent('#log'), 'You pressed E4'); assert.deepEqual(errs, []); await p.close(); }
+  assert(await p.evaluate(() => sent.some(m => m.slice(2).join() === '161,60,2'))); await p.evaluate(() => key(64)); assert.equal(await p.textContent('#log'), 'You pressed E4'); assert(/1 notes heard, last one E4/.test(await p.textContent('#heard'))); assert.equal(await p.textContent('#raw'), '80 80 90 40 50');
+  await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0); await p.evaluate(() => key(77)); await p.waitForFunction(() => game.hits === 1 && songT > 0.3);
+  assert.deepEqual(errs, []); await p.close(); }
  await finder(b); await b.close(); console.log('bluetooth tests passed'); })().catch(e => { console.error(e); process.exit(1); });
