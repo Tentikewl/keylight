@@ -4,7 +4,7 @@ const assert = require('assert'), M = require('../src/music.js'), C = require('.
     const n = s.parts[0].notes; assert(fs.existsSync(`${__dirname}/../songs/${s.id}.mp3`), s.id); assert(n.every(x => x.pitch >= 48 && x.pitch <= 84 + 12));
     const c = ['easy', 'medium', 'hard', 'expert'].map(l => M.thin(n, l).length); assert(c[0] < c[1] && c[1] <= c[2] && c[2] <= c[3], s.id + c);
     const e = M.thin(n, 'easy'); for (let i = 1; i < e.length; i++) assert(e[i].t - e[i - 1].t >= 0.61);
-    assert(M.asMidi(s.arrangement).every((x, i, a) => !i || a[i - 1].t <= x.t));
+    assert(M.asMidi(s.arrangement, s.feel).length && s.bars.length === s.arrangement.parts.length && M.asMidi(s.arrangement, s.feel).every((x, i, a) => !i || a[i - 1].t <= x.t));
   }
   // overdrive and ratings
   const g = new C.Game(Array.from({ length: 60 }, (_, i) => ({ t: i, d: .1, pitch: 60 })), { wait: false });

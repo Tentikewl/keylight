@@ -55,4 +55,6 @@ for (const [name, beats, bpm] of [['Jingle Bells', 128, 112], ['The Wheels on th
   assert(Math.abs(end - beats) < 1e-6, `${name}: ${end}`); assert(back.at(-1).t * bpm / 60 < beats + 1 && back.at(-1).t * bpm / 60 > beats - 2);
   assert(s.parts[0].notes.every(n => n.pitch >= 48 && n.pitch <= 84)); assert.equal(s.lyrics.flatMap(l => l.words).length, s.parts[0].notes.length);
 }
+// Through the phone, the first three songs keep the plain backing they always had.
+{ const C = require('../src/core.js'), assert = require('assert'); for (const s of C.STARTERS.slice(0, 3)) assert(s.backing[1].notes.filter(n => n.t === s.backing[1].notes[0].t).length === 3 && s.pianoBack.length !== s.backing[1].notes.length && s.bars.length > 5, s.title); }
 console.log('song tests passed');

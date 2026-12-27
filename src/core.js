@@ -389,7 +389,7 @@ const TONES = {
   'Chinese': [[45, 'Erhu'], [46, 'Zhonghu'], [47, 'Gaohu'], [48, 'Morin khuur'], [49, 'Jinghu'], [50, 'Dizi'], [51, 'Suona'], [52, 'Sheng'], [53, 'Hulusi'], [54, 'Guanzi'], [55, 'Xiao'], [56, 'Xun'], [57, 'Guzheng'], [58, 'Pipa'], [59, 'Yangqin'], [60, 'Zhongruan'], [61, 'Daruan'], [62, 'Liuqin']],
   'World': [[92, 'Sitar'], [93, 'Banjo'], [94, 'Shamisen'], [95, 'Koto'], [96, 'Kalimba'], [97, 'Bagpipe'], [98, 'Harmonica'], [99, 'Tango accordion']],
 };
-const RHYTHMS = [[17, 'Metal'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], [2, 'Pop rock 1'], [3, 'Pop rock 2'], [4, 'Pop rock 3'], [5, 'Pop rock 4'], [11, 'Blues'], [16, 'Jazz']];
+const RHYTHMS = [[17, 'Metal'], [2, 'Pop rock 1'], [3, 'Pop rock 2'], [4, 'Pop rock 3'], [5, 'Pop rock 4'], [6, 'Pop rock 5'], [7, 'Pop rock 7'], [8, 'Pop rock 8'], [9, 'Pop rock 9'], [10, 'Pop rock 10'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], [11, 'Blues 1'], [12, 'Blues 2'], [16, 'Jazz'], [0, 'Waltz blues 1 (3/4)'], [1, 'Waltz blues 2 (3/4)'], [18, 'Pop rock 1 (6/8)'], [19, 'Pop rock 2 (6/8)'], [20, 'Pop rock 3 (6/8)'], [21, 'Blues (6/8)'], [22, 'Jazz (6/8)']];
 const TS = {
   hello: () => tsCmd(5, 7), // asks for the firmware version
   guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
@@ -473,7 +473,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
 }
 
 // ---------- public-domain starter songs ----------
-function tune(title, artist, bpm, score, chords, bounce) { // bounce: bass and chord take turns on each beat
+function tune(title, artist, bpm, score, chords, bounce, drum) { // bounce: bass and chord take turns on each beat. drum: the piano's beat number, beats a bar, beats before bar one
   const beat = 60 / bpm, notes = [], words = []; let b = 0;
   const lines = score.trim().split('\n').map(line => {
     const start = b * beat, ws = [];
@@ -488,11 +488,20 @@ function tune(title, artist, bpm, score, chords, bounce) { // bounce: bass and c
     }
     return { t: start, end: b * beat, words: ws };
   });
-  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53], D7: [50, 54, 60] }, back = [];
-  let c = 0;
-  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r' && bounce) for (let i = 0; i < len; i++) for (const p of i % 2 ? TRIAD[n].map(p => p < 48 ? p + 12 : p) : [TRIAD[n][0] - 12]) back.push({ t: (c + i) * beat, d: beat * 0.8, pitch: p }); else if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
+  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53], D7: [50, 54, 60] };
+  const chordsAs = bouncy => {
+    const back = []; let c = 0;
+    for (const tok of chords.trim().split(/\s+/)) {
+      const [n, len] = tok.split(':');
+      if (n !== 'r' && bouncy) for (let i = 0; i < len; i++) for (const p of i % (drum && drum[1] === 3 ? 3 : 2) ? TRIAD[n].map(p => p < 48 ? p + 12 : p) : [TRIAD[n][0] - 12]) back.push({ t: (c + i) * beat, d: beat * 0.8, pitch: p });
+      else if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p });
+      c += +len;
+    }
+    return back;
+  };
   const parts = [{ id: 'melody', name: 'Melody', kind: 'melody', notes }];
-  return { title, artist, parts, lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: back }].map((g, i) => i ? g : { ...g, ch: 0 }) };
+  const bars = []; if (drum) for (let i = 0, at = drum[2] || 0; at + drum[1] <= b + drum[1] - 1; at += drum[1], i++) bars.push({ t: at * beat, spb: beat, beats: drum[1], style: 'groove', first: i % 8 === 0, kit: drum[0], mul: 1 });
+  return { title, artist, parts, bars, pianoBack: chordsAs(true), lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: chordsAs(bounce) }].map((g, i) => i ? g : { ...g, ch: 0 }) };
 }
 // One verse of The Wheels on the Bus. who: the two beats after "The". does: a three-note phrase, sung three times.
 function busVerse(who, goes, does) {
@@ -511,19 +520,19 @@ G4:1:Up G4:1:a- F4:1:bove F4:1:the E4:1:world E4:1:so D4:2:high,
 G4:1:like G4:1:a F4:1:dia- F4:1:mond E4:1:in E4:1:the D4:2:sky.
 C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
 F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.`,
-  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2'),
+  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2', false, [2, 4]),
   tune('Joyful, Joyful (Ode to Joy)', 'Beethoven, words by Henry van Dyke', 108, `
 E4:1:Joy- E4:1:ful, F4:1:joy- G4:1:ful, G4:1:we F4:1:a- E4:1:dore D4:1:Thee,
 C4:1:God C4:1:of D4:1:glo- E4:1:ry, E4:1.5:Lord D4:0.5:of D4:2:love;
 E4:1:Hearts E4:1:un- F4:1:fold G4:1:like G4:1:flowers F4:1:be- E4:1:fore D4:1:Thee,
 C4:1:open- C4:1:ing D4:1:to E4:1:the D4:1.5:sun C4:0.5:a- C4:2:bove.`,
-  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2'),
+  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2', false, [3, 4]),
   tune('Happy Birthday', 'Traditional', 100, `
 G4:0.75:Hap- G4:0.25:py A4:1:birth- G4:1:day C5:1:to B4:2:you,
 G4:0.75:hap- G4:0.25:py A4:1:birth- G4:1:day D5:1:to C5:2:you,
 G4:0.75:hap- G4:0.25:py G5:1:birth- E5:1:day C5:1:dear B4:1:ev- A4:1:eryone,
 F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
-  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
+  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3', false, [0, 3, 1]),
   tune('Jingle Bells', 'James Lord Pierpont', 112, `
 G4:1:Dash- E5:1:ing D5:1:through C5:1:the G4:3:snow, G4:0.5:in G4:0.5:a
 G4:1:one- E5:1:horse D5:1:o- C5:1:pen A4:4:sleigh,
@@ -541,14 +550,14 @@ E5:1:Jin- E5:1:gle E5:2:bells, E5:1:jin- E5:1:gle E5:2:bells,
 E5:1:jin- G5:1:gle C5:1.5:all D5:0.5:the E5:4:way!
 F5:1:Oh F5:1:what F5:1.5:fun F5:0.5:it F5:1:is E5:1:to E5:1:ride E5:0.5:in E5:0.5:a
 G5:1:one- G5:1:horse F5:1:o- D5:1:pen C5:4:sleigh!`,
-  'C:4 C:4 C:4 F:4 F:4 G7:4 G7:4 C:4 C:4 C:4 C:4 F:4 F:4 G:4 G7:4 C:4 C:4 C:4 C:4 C:4 F:4 C:4 D7:4 G:4 C:4 C:4 C:4 C:4 F:4 C:4 G7:4 C:4', true),
+  'C:4 C:4 C:4 F:4 F:4 G7:4 G7:4 C:4 C:4 C:4 C:4 F:4 F:4 G:4 G7:4 C:4 C:4 C:4 C:4 C:4 F:4 C:4 D7:4 G:4 C:4 C:4 C:4 C:4 F:4 C:4 G7:4 C:4', true, [2, 4]),
   tune('The Wheels on the Bus', 'Traditional', 108, [
     busVerse('C5:1:wheels', 'go', ['round', 'and', 'round,']),
     busVerse('C5:0.5:wi- C5:0.5:pers', 'go', ['swish,', 'swish,', 'swish,']),
     busVerse('C5:1:horn', 'goes', ['beep,', 'beep,', 'beep,']),
     busVerse('C5:1:doors', 'go', ['o-', 'pen', 'and', 'shut,']),
     busVerse('C5:0.5:ba- C5:0.5:bies', 'go', ['wah,', 'wah,', 'wah,']),
-  ].join('\n'), 'r:1' + ' C:4 C:4 G7:4 C:4 C:4 C:4 G7:4 C:4'.repeat(5), true),
+  ].join('\n'), 'r:1' + ' C:4 C:4 G7:4 C:4 C:4 C:4 G7:4 C:4'.repeat(5), true, [2, 4, 1]),
 ];
 
 const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, notePackets, blePackets, BleDecoder, STARTERS, TONES, RHYTHMS, tempoMap };

@@ -41,25 +41,25 @@ const T = {
 const s = (tune, style, o = {}) => ({ tune, style, ...o });
 // voice: the TS01's own tone number. level: 1 (gentle) to 5 (brutal) on Expert.
 const REMIXES = [
-  { id: 'overdrive', title: 'Overdrive', artist: 'Keylight original', bpm: 138, unit: 2, bar: 4, voice: 64, look: 'ember', level: 2,
+  { id: 'overdrive', feel: 'trance', kit: { groove: 2, build: 2, drop: 3 }, title: 'Overdrive', artist: 'Keylight original', bpm: 138, unit: 2, bar: 4, voice: 64, look: 'ember', level: 2,
     form: [s('od1', 'intro'), s('od1', 'groove'), s('od3', 'break'), s('od3', 'build'), s('od2', 'drop'), s('od2', 'drop'), s('od1', 'groove'), s('od3', 'break'), s('od3', 'build'), s('od2', 'drop'), s('od1', 'drop', { oct: 12 }), s('od1', 'drop')] },
-  { id: 'mountain', title: 'Hall of the Mountain King', artist: 'Grieg · Hardstyle', bpm: 112, unit: 2, bar: 4, voice: 67, look: 'inferno', level: 3,
+  { id: 'mountain', feel: 'creep', kit: { groove: 4, build: 4, drop: 17 }, title: 'Hall of the Mountain King', artist: 'Grieg · Hardstyle', bpm: 112, unit: 2, bar: 4, voice: 67, look: 'inferno', level: 3,
     form: [s('mk1', 'intro'), s('mk1', 'groove', { bpm: 116 }), s('mk2', 'groove', { bpm: 120 }), s('mk2', 'build', { bpm: 126 }), s('mk1', 'drop', { bpm: 136, oct: 12 }), s('mk1', 'drop', { bpm: 140, oct: 12 }), s('mk2', 'drop', { bpm: 146 }), s('mk2', 'build', { bpm: 152 }), s('mk1', 'drop', { bpm: 160, oct: 12 }), s('mk2', 'drop', { bpm: 166 }), s('mk1', 'drop', { bpm: 172, oct: 12 }), s('mkEnd', 'drop', { bpm: 172 })] },
-  { id: 'cancan', title: 'Can-Can', artist: 'Offenbach · Happy Hardcore', bpm: 156, unit: 2, bar: 4, voice: 63, look: 'ash', level: 3,
+  { id: 'cancan', feel: 'oompah', kit: { groove: 5, build: 5, drop: 6 }, title: 'Can-Can', artist: 'Offenbach · Happy Hardcore', bpm: 156, unit: 2, bar: 4, voice: 63, look: 'ash', level: 3,
     form: [s('can', 'intro'), s('can', 'groove', { oct: 12 }), s('can', 'build'), s('can', 'drop', { oct: 12 }), s('can', 'break'), s('can', 'build', { oct: 12, bpm: 160 }), s('can', 'drop', { oct: 12, bpm: 166 })] },
-  { id: 'william', title: 'William Tell', artist: 'Rossini · Gabber Gallop', bpm: 132, unit: 4, bar: 4, voice: 32, look: 'inferno', level: 4,
+  { id: 'william', feel: 'gallop', kit: { groove: 7, build: 7, drop: 17 }, title: 'William Tell', artist: 'Rossini · Gabber Gallop', bpm: 132, unit: 4, bar: 4, voice: 32, look: 'inferno', level: 4,
     form: [s('wtUp', 'intro'), s('wt', 'intro'), s('wt', 'groove'), s('wt', 'build'), s('wt', 'drop'), s('wt', 'drop'), s('wt', 'break'), s('wt', 'build', { bpm: 138 }), s('wt', 'drop', { bpm: 144 }), s('wt', 'drop', { bpm: 148 }), s('pcEnd', 'drop', { bpm: 148 })] },
-  { id: 'elise', title: 'Für Elise', artist: 'Beethoven · Midnight Techno', bpm: 118, unit: 3, bar: 2, voice: 73, look: 'ash', level: 3,
+  { id: 'elise', feel: 'roll', kit: { groove: 18, build: 18, drop: 19, mul: 1.5 }, title: 'Für Elise', artist: 'Beethoven · Midnight Techno', bpm: 118, unit: 3, bar: 2, voice: 73, look: 'ash', level: 3,
     form: [s('elUp', 'intro'), s('el1', 'intro'), s('el1', 'groove'), s('el2', 'build'), s('el1', 'drop'), s('el2', 'break'), s('el1', 'groove'), s('el2', 'build'), s('el1', 'drop'), s('el1', 'drop')] },
-  { id: 'toccata', title: 'Toccata', artist: 'Bach · Vampire Rave', bpm: 126, unit: 4, bar: 4, voice: 18, look: 'blood', level: 5,
+  { id: 'toccata', feel: 'organ', kit: { groove: 8, build: 8, drop: 17 }, title: 'Toccata', artist: 'Bach · Vampire Rave', bpm: 126, unit: 4, bar: 4, voice: 18, look: 'blood', level: 5,
     form: [s('to0', 'break'), s('to0', 'break', { oct: -12 }), s('to1', 'intro'), s('to1', 'groove'), s('to2', 'groove'), s('to1', 'build'), s('to1', 'drop'), s('to2', 'drop'), s('to1', 'drop'), s('to0', 'break'), s('to2', 'build'), s('to1', 'drop'), s('to2', 'drop'), s('to1', 'drop'), s('toEnd', 'drop')] },
-  { id: 'canon', title: 'Canon in C', artist: 'Pachelbel · Trance', bpm: 134, unit: 4, bar: 4, voice: 69, look: 'ash', level: 4,
+  { id: 'canon', feel: 'trance', kit: { groove: 2, build: 2, drop: 9 }, title: 'Canon in C', artist: 'Pachelbel · Trance', bpm: 134, unit: 4, bar: 4, voice: 69, look: 'ash', level: 4,
     form: [s('pc1', 'intro'), s('pc1', 'groove'), s('pc2', 'groove'), s('pc1', 'break'), s('pc1', 'build'), s('pc2', 'drop'), s('pc2', 'drop'), s('pc1', 'break'), s('pc2', 'build'), s('pc2', 'drop'), s('pc1', 'drop'), s('pcEnd', 'drop')] },
-  { id: 'turca', title: 'Turkish March', artist: 'Mozart · Speed Garage', bpm: 126, unit: 4, bar: 4, voice: 65, look: 'ember', level: 4,
+  { id: 'turca', feel: 'oompah', kit: { groove: 13, build: 13, drop: 14 }, title: 'Turkish March', artist: 'Mozart · Speed Garage', bpm: 126, unit: 4, bar: 4, voice: 65, look: 'ember', level: 4,
     form: [s('trUp', 'intro'), s('tr', 'intro'), s('tr', 'groove'), s('tr', 'build'), s('tr', 'drop'), s('tr', 'drop'), s('tr', 'break'), s('tr', 'build', { bpm: 132 }), s('tr', 'drop', { bpm: 136 }), s('mkEnd', 'drop', { bpm: 136, unit: 2 })] },
-  { id: 'carol', title: 'Carol of the Bells', artist: 'Leontovych · Dark Techno', bpm: 168, unit: 2, bar: 3, voice: 36, look: 'blood', level: 2,
+  { id: 'carol', feel: 'waltz', kit: { groove: 0, build: 0, drop: 1 }, title: 'Carol of the Bells', artist: 'Leontovych · Dark Techno', bpm: 168, unit: 2, bar: 3, voice: 36, look: 'blood', level: 2,
     form: [s('cb1', 'intro'), s('cb1', 'groove'), s('cb2', 'groove'), s('cb3', 'groove'), s('cb4', 'build'), s('cb1', 'drop', { oct: 12 }), s('cb2', 'drop'), s('cb3', 'drop'), s('cb4', 'break'), s('cb1', 'break'), s('cb4', 'build'), s('cb3', 'drop'), s('cb2', 'drop'), s('cb1', 'drop')] },
-  { id: 'bumblebee', title: 'Flight of the Bumblebee', artist: 'Rimsky-Korsakov · Boss Fight', bpm: 128, unit: 4, bar: 4, voice: 64, look: 'blood', level: 5,
+  { id: 'bumblebee', feel: 'rock', kit: { groove: 17, build: 17, drop: 17 }, title: 'Flight of the Bumblebee', artist: 'Rimsky-Korsakov · Boss Fight', bpm: 128, unit: 4, bar: 4, voice: 64, look: 'blood', level: 5,
     form: [s('bbRun', 'intro'), s('bb1', 'groove'), s('bb2', 'groove'), s('bb1', 'groove', { oct: 12 }), s('bbRun', 'build'), s('bb1', 'drop'), s('bb2', 'drop'), s('bb1', 'drop', { oct: 12 }), s('bbRun', 'break'), s('bb2', 'build', { bpm: 134 }), s('bb1', 'drop', { bpm: 140 }), s('bb2', 'drop', { bpm: 140 }), s('bbRun', 'drop', { bpm: 146 }), s('bbEnd', 'drop', { bpm: 146 })] },
 ];
 
@@ -92,7 +92,7 @@ function arrange(def) {
 }
 const songs = () => REMIXES.map(def => {
   const a = arrange(def);
-  return { ...def, kind: 'melody', parts: [{ id: 'lead', name: 'Lead', kind: 'melody', notes: a.notes }], lyrics: [], audio: [], backing: [], beats: a.beats, arrangement: a, remix: true };
+  return { ...def, kind: 'melody', parts: [{ id: 'lead', name: 'Lead', kind: 'melody', notes: a.notes }], lyrics: [], audio: [], backing: [], beats: a.beats, arrangement: a, bars: barsOf(a, def.kit), remix: true };
 });
 
 // ---------- difficulty ----------
@@ -184,16 +184,44 @@ async function render(arr, which, rate = 44100) {
   }
   return new Promise((ok, no) => { ac.oncomplete = e => ok(e.renderedBuffer); const r = ac.startRendering(); if (r && r.catch) r.catch(no); });
 }
-// The same backing as plain notes, for playing through the piano's own speaker.
-function asMidi(arr) {
-  const out = [], add = (t, ch, p, v, d) => out.push({ t, ch, pitch: p, vel: v, d });
+// The backing for the piano's own speaker, written for what it can play: bass and chord notes, over its built-in beats.
+// kit: the piano's beat number for each kind of section. feel: how the bass (B) and chords (C) move, one step per half beat.
+const FEELS = { //      groove                        drop
+  trance: { groove: ['B..C B.C.', 'B.BC B.CC'], pad: 73 }, creep: { groove: ['B.B.', 'BCBC'], pad: 27 },
+  oompah: { groove: ['B.C.', 'BCBC'], pad: 6 }, gallop: { groove: ['B.C.C.C.', 'BCCCBCCC'], pad: 33 },
+  organ: { groove: ['B.C.B.C.', 'BBCBBBCB'], pad: 18 }, waltz: { groove: ['B.C.C.', 'BCC.CC'], pad: 36 },
+  rock: { groove: ['BB.CB.C.', 'BCBBCBCB'], pad: 15 }, roll: { groove: ['a', 'a'], pad: 73 },
+};
+const low = p => { while (p > 62) p -= 12; return p; }; // chords stay under the tune
+function asMidi(arr, feel = 'trance') {
+  const out = [], f = FEELS[feel], add = (t, ch, p, v, d) => out.push({ t, ch, pitch: p, vel: v, d });
   for (const p of arr.parts) {
-    const drums = p.style !== 'break', full = p.style === 'groove' || p.style === 'drop';
-    for (let b = 0; b < p.beats; b++) { const bt = p.t + b * p.spb; if (drums) add(bt, 9, 36, 110, 0.1); if (full) add(bt + p.spb / 2, 9, 46, 70, 0.1); if (full && b % 2) add(bt, 9, 39, 90, 0.1); }
-    p.chords.forEach((name, i) => { const part = p.len / p.chords.length, ct = p.t + i * part, c = chordNotes(name); for (const n of c) add(ct, 2, n + 12, 45, part * 0.9); if (full) for (let b = 0; b < part / p.spb - 0.01; b++) add(ct + (b + 0.5) * p.spb, 1, c[0] - 12, 90, p.spb * 0.4); });
+    const at = b => chordNotes(p.chords[Math.min(p.chords.length - 1, Math.floor(b / p.beats * p.chords.length + 1e-6))]);
+    const root = (b, v, d) => add(p.t + b * p.spb, 1, at(b)[0] - 12, v, d * p.spb), chord = (b, v, d) => { for (const n of at(b)) add(p.t + b * p.spb, 2, low(n), v, d * p.spb); };
+    const roll = (v, per) => { for (let k = 0; k < p.beats * per; k++) { const b = k / per, c = at(b); add(p.t + b * p.spb, 2, low([c[0], c[1], c[2], c[1]][k % 4]), v, p.spb / per * 1.4); } };
+    if (p.style === 'intro') { const step = p.beats / p.chords.length; for (let b = 0; b < p.beats - 1e-6; b += step) { root(b, 80, step * 0.9); chord(b, 66, step * 0.9); } }
+    else if (p.style === 'break') { root(0, 74, p.beats * 0.9); roll(62, feel === 'roll' ? 3 : 2); }
+    else if (p.style === 'build') { const per = p.left > 2 ? 1 : 2; for (let k = 0; k < p.beats * per; k++) { root(k / per, 84, 0.4); chord(k / per, Math.min(112, 70 + 40 / p.left), 0.4 / per + 0.1); } }
+    else if (feel === 'roll') { for (let b = 0; b < p.beats; b++) root(b, 92, 0.7); roll(p.style === 'drop' ? 84 : 72, 3); }
+    else {
+      const pat = f.groove[p.style === 'drop' ? 1 : 0].replace(/ /g, ''), loud = p.style === 'drop' ? 12 : 0;
+      for (let k = 0; k < p.beats * 2; k++) { const x = pat[k % pat.length], b = k / 2; if (x === 'B') root(b, 92 + loud, 0.42); else if (x === 'C') chord(b, 78 + loud, 0.36); }
+    }
   }
   return out.sort((a, b) => a.t - b.t);
 }
-const api = { songs, arrange, REMIXES, thin, LEVELS, render, asMidi };
+// One entry a bar, so the app can start, stop and change the piano's beat in time. No beat in intros and breaks.
+const barsOf = (arr, kit) => arr.parts.map((p, i, l) => ({ t: p.t, spb: p.spb, beats: p.beats, style: p.style, first: p.first, kit: kit[p.style], mul: kit.mul || 1 }));
+// The same beats as drum notes, for pianos that play those.
+function drumNotes(bars) {
+  const out = [], add = (t, p, v) => out.push({ t, ch: 9, pitch: p, vel: v, d: 0.1 });
+  for (const b of bars) if (b.kit !== undefined) for (let i = 0; i < b.beats; i++) {
+    const t = b.t + i * b.spb, three = b.beats === 3, back = three ? i > 0 : i % 2 === 1;
+    if (!back || b.style === 'drop') add(t, 36, 112); if (back) add(t, 38, 100); add(t, 42, 70); add(t + b.spb / 2, b.style === 'drop' ? 46 : 42, 62);
+    if (b.first && !i) add(t, 49, 95);
+  }
+  return out;
+}
+const api = { songs, arrange, REMIXES, thin, LEVELS, render, asMidi, drumNotes, FEELS };
 if (typeof module !== 'undefined') module.exports = api; else root.Music = api;
 })(typeof window !== 'undefined' ? window : globalThis);

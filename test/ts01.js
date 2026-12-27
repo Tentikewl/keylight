@@ -52,12 +52,13 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   // the band check: chords fail in normal mode, work in song mode, drum notes fail, built-in drums work
   await p.click('#bandCheck'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91).length >= 12 && band.some(m => m.join() === '193,0'));
   await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,114,1,3,1,0,0,247'));
-  await p.click('#bandYes'); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 38)); await p.evaluate(() => { sent.length = 0; });
+  await p.click('#bandYes'); await p.waitForFunction(() => band.some(m => m.join() === '193,16') && band.some(m => m[0] === 0x92)); // own sounds: bass on 1, synth on 2
+  await p.click('#bandNo'); await p.evaluate(() => { band.length = band.findIndex(m => m[0] === 0x99) + 1 || 0; }); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 38)); await p.evaluate(() => { sent.length = 0; });
   await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#bandYes');
-  assert.deepEqual(await p.evaluate(() => [store.get('singMode'), store.get('drumBy'), boxOn, /YES[^]*no[^]*YES[^]*failed: 0/.test(bandOut.textContent)]), [true, 'box', false, true]);
+  assert.deepEqual(await p.evaluate(() => [store.get('singMode'), store.get('drumBy'), boxOn, /no[^]*YES[^]*no[^]*no[^]*YES[^]*failed: 0/.test(bandOut.textContent)]), [true, 'box', false, true]);
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.evaluate(() => { band.length = 0; }); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   await p.waitForTimeout(3600); // the first chord is written to last 2.5 seconds, but rings on while practice waits
-  assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x91 && m[2]).length, band.filter(m => m[0] === 0x81).length]), [3, 0]);
+  assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x91 && m[2]).length, band.filter(m => m[0] === 0x81).length]), [1, 0]);
   for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G
   await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
   // the wrong key must change nothing: same place, no points, same light
@@ -66,11 +67,20 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.evaluate(() => key(67)); await p.waitForFunction(i => game.idx > i, was[0]);
   // a remix starts in practice too, with the band coming from the piano and no phone audio
   await p.click('#pause'); await p.click('#back'); await p.evaluate(() => { sent.length = band.length = 0; }); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); assert.equal(await p.evaluate(() => route.value + wait.checked + accept.value), 'pianotrueexact');
-  await p.click('#perform'); await p.click('#go'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91 && m[2]).length > 12 && sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247') && audio === null, null, { timeout: 15000 });
-  await p.waitForTimeout(3000);
+  await p.click('#perform');
+  await p.evaluate(() => { window.ons = []; const push = sent.push.bind(sent); sent.push = m => { if (m.join() === '240,0,48,9,3,1,0,0,247') ons.push(songT); return push(m); }; window.gaps = []; let l = 0; const f = t => { if (l) gaps.push(t - l); l = t; requestAnimationFrame(f); }; requestAnimationFrame(f); const c0 = ctl; window.asked = []; ctl = (n, v) => { if (n === 'rhythmOn' && v) asked.push([songT, song.bars[boxAt].t]); return c0(n, v); }; });
+  await p.click('#go'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91 && m[2]).length > 12 && sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247') && audio === null, null, { timeout: 15000 });
+  await p.waitForTimeout(1500);
   assert.deepEqual(await p.evaluate(() => [bad, info.failed, lit.size > 0]), [0, 0, true]); // lights keep going while the band plays
   assert(await p.evaluate(() => { const on = new Map(); for (const [s, n, v] of band) if (s >> 4 === 9 || s >> 4 === 8) { const k = (s & 15) << 8 | n; on.set(k, s >> 4 === 9 && v); } return [...on.values()].filter(Boolean).length < 12; })); // notes are let go
   assert(await p.evaluate(() => boxOn && band.every(m => (m[0] & 15) === 1 && (m[0] >> 4 !== 12 || m[1] === 0)))); // only channel 1, only the piano sound
+  { const off = await p.evaluate(() => Math.min(...song.bars.map(b => Math.abs(b.t - ons[0])))); console.log('drums start', Math.round(off * 1000), 'ms from the bar', await p.evaluate(() => JSON.stringify({ asked: asked[0], sentAt: ons[0], frame: gaps.sort((a, b) => a - b)[gaps.length >> 1], worst: gaps.at(-1) }))); assert(await p.evaluate(() => Math.abs(asked[0][0] - asked[0][1]) < 0.12)); assert(off < 0.4); }
   await p.click('#pause'); assert(await p.evaluate(() => !boxOn && sent.some(m => m.join() === '240,0,48,9,3,0,0,0,247')));
+  // in practice the beat starts with the player, stops when the song waits, and comes back
+  await p.click('#back'); await p.click('text=Wheels on the Bus'); await p.click('#practice'); await p.click('#go'); await p.waitForFunction(() => songT === 0);
+  assert(await p.evaluate(() => !boxOn));
+  const robot = () => p.evaluate(() => { window.bot = setInterval(() => { if (songT === game.next.t) key(game.next.notes[0].pitch); }, 10); });
+  await robot(); await p.waitForFunction(() => boxOn, null, { timeout: 8000 }); await p.evaluate(() => clearInterval(bot)); await p.waitForFunction(() => !boxOn, null, { timeout: 5000 });
+  await robot(); await p.waitForFunction(() => boxOn, null, { timeout: 8000 });
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

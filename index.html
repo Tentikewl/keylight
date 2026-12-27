@@ -81,7 +81,7 @@ body.live #toast{bottom:auto;top:max(76px,calc(env(safe-area-inset-top) + 68px))
   <label class="check"><input id="realOnly" type="checkbox"> Hide rhythm-only songs</label></div>
  </div>
  <div id="pianoTab" hidden>
-  <section><h2>Where the music plays</h2><p>The check asks up to four quick questions and sets up the band to suit your piano.</p>
+  <section><h2>Where the music plays</h2><p>The check asks up to five quick questions and sets up the band to suit your piano.</p>
    <div class="row"><button id="bandCheck" class="main" hidden>Check the piano's band</button><button id="beatPhone">Beat on the phone</button></div>
    <div id="bandBox" hidden><p id="bandAsk" role="status"></p><div class="row"><button id="bandYes" class="main">Yes</button><button id="bandNo">No, or it sounded wrong</button><button id="bandAgain">Repeat</button></div><pre id="bandOut"></pre></div>
    <label>Play songs on <select id="route"><option value="phone">Phone or headphones</option><option value="piano">Piano's own speaker</option></select></label>
@@ -521,7 +521,7 @@ const TONES = {
   'Chinese': [[45, 'Erhu'], [46, 'Zhonghu'], [47, 'Gaohu'], [48, 'Morin khuur'], [49, 'Jinghu'], [50, 'Dizi'], [51, 'Suona'], [52, 'Sheng'], [53, 'Hulusi'], [54, 'Guanzi'], [55, 'Xiao'], [56, 'Xun'], [57, 'Guzheng'], [58, 'Pipa'], [59, 'Yangqin'], [60, 'Zhongruan'], [61, 'Daruan'], [62, 'Liuqin']],
   'World': [[92, 'Sitar'], [93, 'Banjo'], [94, 'Shamisen'], [95, 'Koto'], [96, 'Kalimba'], [97, 'Bagpipe'], [98, 'Harmonica'], [99, 'Tango accordion']],
 };
-const RHYTHMS = [[17, 'Metal'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], [2, 'Pop rock 1'], [3, 'Pop rock 2'], [4, 'Pop rock 3'], [5, 'Pop rock 4'], [11, 'Blues'], [16, 'Jazz']];
+const RHYTHMS = [[17, 'Metal'], [2, 'Pop rock 1'], [3, 'Pop rock 2'], [4, 'Pop rock 3'], [5, 'Pop rock 4'], [6, 'Pop rock 5'], [7, 'Pop rock 7'], [8, 'Pop rock 8'], [9, 'Pop rock 9'], [10, 'Pop rock 10'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], [11, 'Blues 1'], [12, 'Blues 2'], [16, 'Jazz'], [0, 'Waltz blues 1 (3/4)'], [1, 'Waltz blues 2 (3/4)'], [18, 'Pop rock 1 (6/8)'], [19, 'Pop rock 2 (6/8)'], [20, 'Pop rock 3 (6/8)'], [21, 'Blues (6/8)'], [22, 'Jazz (6/8)']];
 const TS = {
   hello: () => tsCmd(5, 7), // asks for the firmware version
   guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
@@ -605,7 +605,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
 }
 
 // ---------- public-domain starter songs ----------
-function tune(title, artist, bpm, score, chords, bounce) { // bounce: bass and chord take turns on each beat
+function tune(title, artist, bpm, score, chords, bounce, drum) { // bounce: bass and chord take turns on each beat. drum: the piano's beat number, beats a bar, beats before bar one
   const beat = 60 / bpm, notes = [], words = []; let b = 0;
   const lines = score.trim().split('\n').map(line => {
     const start = b * beat, ws = [];
@@ -620,11 +620,20 @@ function tune(title, artist, bpm, score, chords, bounce) { // bounce: bass and c
     }
     return { t: start, end: b * beat, words: ws };
   });
-  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53], D7: [50, 54, 60] }, back = [];
-  let c = 0;
-  for (const tok of chords.trim().split(/\s+/)) { const [n, len] = tok.split(':'); if (n !== 'r' && bounce) for (let i = 0; i < len; i++) for (const p of i % 2 ? TRIAD[n].map(p => p < 48 ? p + 12 : p) : [TRIAD[n][0] - 12]) back.push({ t: (c + i) * beat, d: beat * 0.8, pitch: p }); else if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p }); c += +len; }
+  const TRIAD = { C: [48, 52, 55], F: [53, 57, 60], G: [43, 47, 50], G7: [43, 47, 53], D7: [50, 54, 60] };
+  const chordsAs = bouncy => {
+    const back = []; let c = 0;
+    for (const tok of chords.trim().split(/\s+/)) {
+      const [n, len] = tok.split(':');
+      if (n !== 'r' && bouncy) for (let i = 0; i < len; i++) for (const p of i % (drum && drum[1] === 3 ? 3 : 2) ? TRIAD[n].map(p => p < 48 ? p + 12 : p) : [TRIAD[n][0] - 12]) back.push({ t: (c + i) * beat, d: beat * 0.8, pitch: p });
+      else if (n !== 'r') for (const p of TRIAD[n]) back.push({ t: c * beat, d: len * beat * 0.95, pitch: p });
+      c += +len;
+    }
+    return back;
+  };
   const parts = [{ id: 'melody', name: 'Melody', kind: 'melody', notes }];
-  return { title, artist, parts, lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: back }].map((g, i) => i ? g : { ...g, ch: 0 }) };
+  const bars = []; if (drum) for (let i = 0, at = drum[2] || 0; at + drum[1] <= b + drum[1] - 1; at += drum[1], i++) bars.push({ t: at * beat, spb: beat, beats: drum[1], style: 'groove', first: i % 8 === 0, kit: drum[0], mul: 1 });
+  return { title, artist, parts, bars, pianoBack: chordsAs(true), lyrics: lines, audio: [], backing: [parts[0], { id: 'chords', ch: 0, notes: chordsAs(bounce) }].map((g, i) => i ? g : { ...g, ch: 0 }) };
 }
 // One verse of The Wheels on the Bus. who: the two beats after "The". does: a three-note phrase, sung three times.
 function busVerse(who, goes, does) {
@@ -643,19 +652,19 @@ G4:1:Up G4:1:a- F4:1:bove F4:1:the E4:1:world E4:1:so D4:2:high,
 G4:1:like G4:1:a F4:1:dia- F4:1:mond E4:1:in E4:1:the D4:2:sky.
 C4:1:Twin- C4:1:kle, G4:1:twin- G4:1:kle, A4:1:lit- A4:1:tle G4:2:star,
 F4:1:how F4:1:I E4:1:won- E4:1:der D4:1:what D4:1:you C4:2:are.`,
-  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2'),
+  'C:4 F:2 C:2 F:2 C:2 G:2 C:2 C:2 F:2 C:2 G:2 C:2 F:2 C:2 G:2 C:4 F:2 C:2 F:2 C:2 G:2 C:2', false, [2, 4]),
   tune('Joyful, Joyful (Ode to Joy)', 'Beethoven, words by Henry van Dyke', 108, `
 E4:1:Joy- E4:1:ful, F4:1:joy- G4:1:ful, G4:1:we F4:1:a- E4:1:dore D4:1:Thee,
 C4:1:God C4:1:of D4:1:glo- E4:1:ry, E4:1.5:Lord D4:0.5:of D4:2:love;
 E4:1:Hearts E4:1:un- F4:1:fold G4:1:like G4:1:flowers F4:1:be- E4:1:fore D4:1:Thee,
 C4:1:open- C4:1:ing D4:1:to E4:1:the D4:1.5:sun C4:0.5:a- C4:2:bove.`,
-  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2'),
+  'C:4 G:4 C:4 G:4 C:4 G:4 C:4 G:2 C:2', false, [3, 4]),
   tune('Happy Birthday', 'Traditional', 100, `
 G4:0.75:Hap- G4:0.25:py A4:1:birth- G4:1:day C5:1:to B4:2:you,
 G4:0.75:hap- G4:0.25:py A4:1:birth- G4:1:day D5:1:to C5:2:you,
 G4:0.75:hap- G4:0.25:py G5:1:birth- E5:1:day C5:1:dear B4:1:ev- A4:1:eryone,
 F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
-  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
+  'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3', false, [0, 3, 1]),
   tune('Jingle Bells', 'James Lord Pierpont', 112, `
 G4:1:Dash- E5:1:ing D5:1:through C5:1:the G4:3:snow, G4:0.5:in G4:0.5:a
 G4:1:one- E5:1:horse D5:1:o- C5:1:pen A4:4:sleigh,
@@ -673,14 +682,14 @@ E5:1:Jin- E5:1:gle E5:2:bells, E5:1:jin- E5:1:gle E5:2:bells,
 E5:1:jin- G5:1:gle C5:1.5:all D5:0.5:the E5:4:way!
 F5:1:Oh F5:1:what F5:1.5:fun F5:0.5:it F5:1:is E5:1:to E5:1:ride E5:0.5:in E5:0.5:a
 G5:1:one- G5:1:horse F5:1:o- D5:1:pen C5:4:sleigh!`,
-  'C:4 C:4 C:4 F:4 F:4 G7:4 G7:4 C:4 C:4 C:4 C:4 F:4 F:4 G:4 G7:4 C:4 C:4 C:4 C:4 C:4 F:4 C:4 D7:4 G:4 C:4 C:4 C:4 C:4 F:4 C:4 G7:4 C:4', true),
+  'C:4 C:4 C:4 F:4 F:4 G7:4 G7:4 C:4 C:4 C:4 C:4 F:4 F:4 G:4 G7:4 C:4 C:4 C:4 C:4 C:4 F:4 C:4 D7:4 G:4 C:4 C:4 C:4 C:4 F:4 C:4 G7:4 C:4', true, [2, 4]),
   tune('The Wheels on the Bus', 'Traditional', 108, [
     busVerse('C5:1:wheels', 'go', ['round', 'and', 'round,']),
     busVerse('C5:0.5:wi- C5:0.5:pers', 'go', ['swish,', 'swish,', 'swish,']),
     busVerse('C5:1:horn', 'goes', ['beep,', 'beep,', 'beep,']),
     busVerse('C5:1:doors', 'go', ['o-', 'pen', 'and', 'shut,']),
     busVerse('C5:0.5:ba- C5:0.5:bies', 'go', ['wah,', 'wah,', 'wah,']),
-  ].join('\n'), 'r:1' + ' C:4 C:4 G7:4 C:4 C:4 C:4 G7:4 C:4'.repeat(5), true),
+  ].join('\n'), 'r:1' + ' C:4 C:4 G7:4 C:4 C:4 C:4 G7:4 C:4'.repeat(5), true, [2, 4, 1]),
 ];
 
 const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, notePackets, blePackets, BleDecoder, STARTERS, TONES, RHYTHMS, tempoMap };
@@ -730,25 +739,25 @@ const T = {
 const s = (tune, style, o = {}) => ({ tune, style, ...o });
 // voice: the TS01's own tone number. level: 1 (gentle) to 5 (brutal) on Expert.
 const REMIXES = [
-  { id: 'overdrive', title: 'Overdrive', artist: 'Keylight original', bpm: 138, unit: 2, bar: 4, voice: 64, look: 'ember', level: 2,
+  { id: 'overdrive', feel: 'trance', kit: { groove: 2, build: 2, drop: 3 }, title: 'Overdrive', artist: 'Keylight original', bpm: 138, unit: 2, bar: 4, voice: 64, look: 'ember', level: 2,
     form: [s('od1', 'intro'), s('od1', 'groove'), s('od3', 'break'), s('od3', 'build'), s('od2', 'drop'), s('od2', 'drop'), s('od1', 'groove'), s('od3', 'break'), s('od3', 'build'), s('od2', 'drop'), s('od1', 'drop', { oct: 12 }), s('od1', 'drop')] },
-  { id: 'mountain', title: 'Hall of the Mountain King', artist: 'Grieg · Hardstyle', bpm: 112, unit: 2, bar: 4, voice: 67, look: 'inferno', level: 3,
+  { id: 'mountain', feel: 'creep', kit: { groove: 4, build: 4, drop: 17 }, title: 'Hall of the Mountain King', artist: 'Grieg · Hardstyle', bpm: 112, unit: 2, bar: 4, voice: 67, look: 'inferno', level: 3,
     form: [s('mk1', 'intro'), s('mk1', 'groove', { bpm: 116 }), s('mk2', 'groove', { bpm: 120 }), s('mk2', 'build', { bpm: 126 }), s('mk1', 'drop', { bpm: 136, oct: 12 }), s('mk1', 'drop', { bpm: 140, oct: 12 }), s('mk2', 'drop', { bpm: 146 }), s('mk2', 'build', { bpm: 152 }), s('mk1', 'drop', { bpm: 160, oct: 12 }), s('mk2', 'drop', { bpm: 166 }), s('mk1', 'drop', { bpm: 172, oct: 12 }), s('mkEnd', 'drop', { bpm: 172 })] },
-  { id: 'cancan', title: 'Can-Can', artist: 'Offenbach · Happy Hardcore', bpm: 156, unit: 2, bar: 4, voice: 63, look: 'ash', level: 3,
+  { id: 'cancan', feel: 'oompah', kit: { groove: 5, build: 5, drop: 6 }, title: 'Can-Can', artist: 'Offenbach · Happy Hardcore', bpm: 156, unit: 2, bar: 4, voice: 63, look: 'ash', level: 3,
     form: [s('can', 'intro'), s('can', 'groove', { oct: 12 }), s('can', 'build'), s('can', 'drop', { oct: 12 }), s('can', 'break'), s('can', 'build', { oct: 12, bpm: 160 }), s('can', 'drop', { oct: 12, bpm: 166 })] },
-  { id: 'william', title: 'William Tell', artist: 'Rossini · Gabber Gallop', bpm: 132, unit: 4, bar: 4, voice: 32, look: 'inferno', level: 4,
+  { id: 'william', feel: 'gallop', kit: { groove: 7, build: 7, drop: 17 }, title: 'William Tell', artist: 'Rossini · Gabber Gallop', bpm: 132, unit: 4, bar: 4, voice: 32, look: 'inferno', level: 4,
     form: [s('wtUp', 'intro'), s('wt', 'intro'), s('wt', 'groove'), s('wt', 'build'), s('wt', 'drop'), s('wt', 'drop'), s('wt', 'break'), s('wt', 'build', { bpm: 138 }), s('wt', 'drop', { bpm: 144 }), s('wt', 'drop', { bpm: 148 }), s('pcEnd', 'drop', { bpm: 148 })] },
-  { id: 'elise', title: 'Für Elise', artist: 'Beethoven · Midnight Techno', bpm: 118, unit: 3, bar: 2, voice: 73, look: 'ash', level: 3,
+  { id: 'elise', feel: 'roll', kit: { groove: 18, build: 18, drop: 19, mul: 1.5 }, title: 'Für Elise', artist: 'Beethoven · Midnight Techno', bpm: 118, unit: 3, bar: 2, voice: 73, look: 'ash', level: 3,
     form: [s('elUp', 'intro'), s('el1', 'intro'), s('el1', 'groove'), s('el2', 'build'), s('el1', 'drop'), s('el2', 'break'), s('el1', 'groove'), s('el2', 'build'), s('el1', 'drop'), s('el1', 'drop')] },
-  { id: 'toccata', title: 'Toccata', artist: 'Bach · Vampire Rave', bpm: 126, unit: 4, bar: 4, voice: 18, look: 'blood', level: 5,
+  { id: 'toccata', feel: 'organ', kit: { groove: 8, build: 8, drop: 17 }, title: 'Toccata', artist: 'Bach · Vampire Rave', bpm: 126, unit: 4, bar: 4, voice: 18, look: 'blood', level: 5,
     form: [s('to0', 'break'), s('to0', 'break', { oct: -12 }), s('to1', 'intro'), s('to1', 'groove'), s('to2', 'groove'), s('to1', 'build'), s('to1', 'drop'), s('to2', 'drop'), s('to1', 'drop'), s('to0', 'break'), s('to2', 'build'), s('to1', 'drop'), s('to2', 'drop'), s('to1', 'drop'), s('toEnd', 'drop')] },
-  { id: 'canon', title: 'Canon in C', artist: 'Pachelbel · Trance', bpm: 134, unit: 4, bar: 4, voice: 69, look: 'ash', level: 4,
+  { id: 'canon', feel: 'trance', kit: { groove: 2, build: 2, drop: 9 }, title: 'Canon in C', artist: 'Pachelbel · Trance', bpm: 134, unit: 4, bar: 4, voice: 69, look: 'ash', level: 4,
     form: [s('pc1', 'intro'), s('pc1', 'groove'), s('pc2', 'groove'), s('pc1', 'break'), s('pc1', 'build'), s('pc2', 'drop'), s('pc2', 'drop'), s('pc1', 'break'), s('pc2', 'build'), s('pc2', 'drop'), s('pc1', 'drop'), s('pcEnd', 'drop')] },
-  { id: 'turca', title: 'Turkish March', artist: 'Mozart · Speed Garage', bpm: 126, unit: 4, bar: 4, voice: 65, look: 'ember', level: 4,
+  { id: 'turca', feel: 'oompah', kit: { groove: 13, build: 13, drop: 14 }, title: 'Turkish March', artist: 'Mozart · Speed Garage', bpm: 126, unit: 4, bar: 4, voice: 65, look: 'ember', level: 4,
     form: [s('trUp', 'intro'), s('tr', 'intro'), s('tr', 'groove'), s('tr', 'build'), s('tr', 'drop'), s('tr', 'drop'), s('tr', 'break'), s('tr', 'build', { bpm: 132 }), s('tr', 'drop', { bpm: 136 }), s('mkEnd', 'drop', { bpm: 136, unit: 2 })] },
-  { id: 'carol', title: 'Carol of the Bells', artist: 'Leontovych · Dark Techno', bpm: 168, unit: 2, bar: 3, voice: 36, look: 'blood', level: 2,
+  { id: 'carol', feel: 'waltz', kit: { groove: 0, build: 0, drop: 1 }, title: 'Carol of the Bells', artist: 'Leontovych · Dark Techno', bpm: 168, unit: 2, bar: 3, voice: 36, look: 'blood', level: 2,
     form: [s('cb1', 'intro'), s('cb1', 'groove'), s('cb2', 'groove'), s('cb3', 'groove'), s('cb4', 'build'), s('cb1', 'drop', { oct: 12 }), s('cb2', 'drop'), s('cb3', 'drop'), s('cb4', 'break'), s('cb1', 'break'), s('cb4', 'build'), s('cb3', 'drop'), s('cb2', 'drop'), s('cb1', 'drop')] },
-  { id: 'bumblebee', title: 'Flight of the Bumblebee', artist: 'Rimsky-Korsakov · Boss Fight', bpm: 128, unit: 4, bar: 4, voice: 64, look: 'blood', level: 5,
+  { id: 'bumblebee', feel: 'rock', kit: { groove: 17, build: 17, drop: 17 }, title: 'Flight of the Bumblebee', artist: 'Rimsky-Korsakov · Boss Fight', bpm: 128, unit: 4, bar: 4, voice: 64, look: 'blood', level: 5,
     form: [s('bbRun', 'intro'), s('bb1', 'groove'), s('bb2', 'groove'), s('bb1', 'groove', { oct: 12 }), s('bbRun', 'build'), s('bb1', 'drop'), s('bb2', 'drop'), s('bb1', 'drop', { oct: 12 }), s('bbRun', 'break'), s('bb2', 'build', { bpm: 134 }), s('bb1', 'drop', { bpm: 140 }), s('bb2', 'drop', { bpm: 140 }), s('bbRun', 'drop', { bpm: 146 }), s('bbEnd', 'drop', { bpm: 146 })] },
 ];
 
@@ -781,7 +790,7 @@ function arrange(def) {
 }
 const songs = () => REMIXES.map(def => {
   const a = arrange(def);
-  return { ...def, kind: 'melody', parts: [{ id: 'lead', name: 'Lead', kind: 'melody', notes: a.notes }], lyrics: [], audio: [], backing: [], beats: a.beats, arrangement: a, remix: true };
+  return { ...def, kind: 'melody', parts: [{ id: 'lead', name: 'Lead', kind: 'melody', notes: a.notes }], lyrics: [], audio: [], backing: [], beats: a.beats, arrangement: a, bars: barsOf(a, def.kit), remix: true };
 });
 
 // ---------- difficulty ----------
@@ -873,17 +882,45 @@ async function render(arr, which, rate = 44100) {
   }
   return new Promise((ok, no) => { ac.oncomplete = e => ok(e.renderedBuffer); const r = ac.startRendering(); if (r && r.catch) r.catch(no); });
 }
-// The same backing as plain notes, for playing through the piano's own speaker.
-function asMidi(arr) {
-  const out = [], add = (t, ch, p, v, d) => out.push({ t, ch, pitch: p, vel: v, d });
+// The backing for the piano's own speaker, written for what it can play: bass and chord notes, over its built-in beats.
+// kit: the piano's beat number for each kind of section. feel: how the bass (B) and chords (C) move, one step per half beat.
+const FEELS = { //      groove                        drop
+  trance: { groove: ['B..C B.C.', 'B.BC B.CC'], pad: 73 }, creep: { groove: ['B.B.', 'BCBC'], pad: 27 },
+  oompah: { groove: ['B.C.', 'BCBC'], pad: 6 }, gallop: { groove: ['B.C.C.C.', 'BCCCBCCC'], pad: 33 },
+  organ: { groove: ['B.C.B.C.', 'BBCBBBCB'], pad: 18 }, waltz: { groove: ['B.C.C.', 'BCC.CC'], pad: 36 },
+  rock: { groove: ['BB.CB.C.', 'BCBBCBCB'], pad: 15 }, roll: { groove: ['a', 'a'], pad: 73 },
+};
+const low = p => { while (p > 62) p -= 12; return p; }; // chords stay under the tune
+function asMidi(arr, feel = 'trance') {
+  const out = [], f = FEELS[feel], add = (t, ch, p, v, d) => out.push({ t, ch, pitch: p, vel: v, d });
   for (const p of arr.parts) {
-    const drums = p.style !== 'break', full = p.style === 'groove' || p.style === 'drop';
-    for (let b = 0; b < p.beats; b++) { const bt = p.t + b * p.spb; if (drums) add(bt, 9, 36, 110, 0.1); if (full) add(bt + p.spb / 2, 9, 46, 70, 0.1); if (full && b % 2) add(bt, 9, 39, 90, 0.1); }
-    p.chords.forEach((name, i) => { const part = p.len / p.chords.length, ct = p.t + i * part, c = chordNotes(name); for (const n of c) add(ct, 2, n + 12, 45, part * 0.9); if (full) for (let b = 0; b < part / p.spb - 0.01; b++) add(ct + (b + 0.5) * p.spb, 1, c[0] - 12, 90, p.spb * 0.4); });
+    const at = b => chordNotes(p.chords[Math.min(p.chords.length - 1, Math.floor(b / p.beats * p.chords.length + 1e-6))]);
+    const root = (b, v, d) => add(p.t + b * p.spb, 1, at(b)[0] - 12, v, d * p.spb), chord = (b, v, d) => { for (const n of at(b)) add(p.t + b * p.spb, 2, low(n), v, d * p.spb); };
+    const roll = (v, per) => { for (let k = 0; k < p.beats * per; k++) { const b = k / per, c = at(b); add(p.t + b * p.spb, 2, low([c[0], c[1], c[2], c[1]][k % 4]), v, p.spb / per * 1.4); } };
+    if (p.style === 'intro') { const step = p.beats / p.chords.length; for (let b = 0; b < p.beats - 1e-6; b += step) { root(b, 80, step * 0.9); chord(b, 66, step * 0.9); } }
+    else if (p.style === 'break') { root(0, 74, p.beats * 0.9); roll(62, feel === 'roll' ? 3 : 2); }
+    else if (p.style === 'build') { const per = p.left > 2 ? 1 : 2; for (let k = 0; k < p.beats * per; k++) { root(k / per, 84, 0.4); chord(k / per, Math.min(112, 70 + 40 / p.left), 0.4 / per + 0.1); } }
+    else if (feel === 'roll') { for (let b = 0; b < p.beats; b++) root(b, 92, 0.7); roll(p.style === 'drop' ? 84 : 72, 3); }
+    else {
+      const pat = f.groove[p.style === 'drop' ? 1 : 0].replace(/ /g, ''), loud = p.style === 'drop' ? 12 : 0;
+      for (let k = 0; k < p.beats * 2; k++) { const x = pat[k % pat.length], b = k / 2; if (x === 'B') root(b, 92 + loud, 0.42); else if (x === 'C') chord(b, 78 + loud, 0.36); }
+    }
   }
   return out.sort((a, b) => a.t - b.t);
 }
-const api = { songs, arrange, REMIXES, thin, LEVELS, render, asMidi };
+// One entry a bar, so the app can start, stop and change the piano's beat in time. No beat in intros and breaks.
+const barsOf = (arr, kit) => arr.parts.map((p, i, l) => ({ t: p.t, spb: p.spb, beats: p.beats, style: p.style, first: p.first, kit: kit[p.style], mul: kit.mul || 1 }));
+// The same beats as drum notes, for pianos that play those.
+function drumNotes(bars) {
+  const out = [], add = (t, p, v) => out.push({ t, ch: 9, pitch: p, vel: v, d: 0.1 });
+  for (const b of bars) if (b.kit !== undefined) for (let i = 0; i < b.beats; i++) {
+    const t = b.t + i * b.spb, three = b.beats === 3, back = three ? i > 0 : i % 2 === 1;
+    if (!back || b.style === 'drop') add(t, 36, 112); if (back) add(t, 38, 100); add(t, 42, 70); add(t + b.spb / 2, b.style === 'drop' ? 46 : 42, 62);
+    if (b.first && !i) add(t, 49, 95);
+  }
+  return out;
+}
+const api = { songs, arrange, REMIXES, thin, LEVELS, render, asMidi, drumNotes, FEELS };
 if (typeof module !== 'undefined') module.exports = api; else root.Music = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -5703,7 +5740,7 @@ function tsWriter(fast, sure) {
     }
     busy = false;
   }
-  return msg => new Promise(r => { if (msg[0] === 0xf0) cmds.push({ msg, done: r }); else { notes.push(msg); done.push(r); } pump(); });
+  return msg => new Promise(r => { if (msg[0] === 0xf0) cmds[msg[2] === 0x30 ? 'unshift' : 'push']({ msg, done: r }); else { notes.push(msg); done.push(r); } pump(); });
 }
 // Keys might be reported on a second channel. This only listens; it never writes there.
 async function listenElsewhere(server, main, read) {
@@ -5838,17 +5875,18 @@ const viaPiano = () => $('route').value === 'piano' && !!kb.out;
 // Notes for the piano to play itself, on its own speaker. Short messages use the normal Bluetooth MIDI form.
 const playing = new Map(), stuck = () => running && game.wait && game.next && songT === game.next.t;
 function pianoNote(part, p, v, sec) { // part: 9 drums, 1 bass, 2 chords, 3 tune
-  const ch = part === 9 ? 9 : 1; if (part === 1 && p < 40) p += 12; // the piano's small speaker cannot play very low notes
+  const ch = part === 9 ? 9 : part === 2 && ownSounds ? 2 : 1; if (part === 1 && p < 40) p += 12; // the piano's small speaker cannot play very low notes
   const k = ch << 8 | p; if (playing.has(k)) { send([0x80 | ch, p, 0]); } const me = {}; playing.set(k, me); send([0x90 | ch, p, v]);
-  const end = left => { // while practice waits for a key, chords ring on for up to 8 seconds instead of going silent
-    if (part === 2 && left && stuck()) return void setTimeout(end, 100, left - 1);
+  const end = left => { // while practice waits for a key, bass and chords ring on for up to 8 seconds instead of going silent
+    if (part < 3 && left && stuck()) return void setTimeout(end, 100, left - 1);
     if (playing.get(k) !== me) return; playing.delete(k); send([0x80 | ch, p, 0]);
   };
   setTimeout(end, Math.max(40, sec * 1000), 80);
 }
-// Sound numbers here are the piano's own (90 is a helicopter), so the band stays on the plain piano sound, on
-// channel 1, which is how TuPTuP's app plays its backing. Drums come from the built-in beats unless drum notes work.
-const pianoBand = () => { send([0xc1, 0]); };
+// Sound numbers here are the piano's own (90 is a helicopter). Unless the band check finds that each channel can have its
+// own instrument, everything uses the plain piano sound on channel 1, which is how TuPTuP's app plays its backing.
+const BASS = 16; let ownSounds = store.get('ownSounds', false);
+const pianoBand = pad => { send([0xc1, ownSounds ? BASS : 0]); if (ownSounds) send([0xc2, pad ?? 73]); };
 let singMode = store.get('singMode', false), drumBy = store.get('drumBy', 'box'), beatOn = 0;
 const click = (hi, v, sec) => drumBy === 'notes' ? pianoNote(9, hi ? 37 : 42, v, sec) : pianoNote(1, hi ? 84 : 79, v, sec);
 async function testBeat() {
@@ -5856,35 +5894,39 @@ async function testBeat() {
   for (let i = 0; i < 16 && id === beatOn; i++) { const play = (ch, p, v, d) => blip(p, d, v / 400, ch === 9 ? p : 0); if (i % 2 === 0) play(9, 36, 115, 0.1); else { play(9, 46, 80, 0.1); play(1, 33 + [0, 0, 8, 3][i >> 2], 100, 0.18); } if (i % 4 === 2) play(9, 39, 100, 0.1); if (i % 4 === 0) for (const n of [57, 60, 64]) play(2, n, 60, 0.4); await nap(215); }
 }
 $('beatPhone').onclick = testBeat;
-// Built-in drums during a song. Restarted at each section, because the piano only takes whole beats per minute.
-let boxOn = false, boxAt = -1;
-function songBox(bpm) {
-  if (boxOn) ctl('rhythmOn', false); boxOn = !!bpm;
-  if (bpm) { ctl('rhythm', +$('rhythm').value); ctl('tempo', Math.max(40, Math.min(240, Math.round(bpm)))); ctl('rhythmOn', true); }
+// Built-in drums during a song. Choosing a beat takes a few slow commands, so that happens one beat before a section
+// starts and only the start command is sent on the bar. In practice the beat stops when the song waits, and comes back in time.
+let boxOn = false, boxAt = -1, boxPrep = -1, boxWait = 0, boxSlip = false, boxArmed = null;
+const boxOff = () => { if (boxOn) ctl('rhythmOn', false); boxOn = false; };
+const boxArm = (kit, bpm) => { ctl('rhythm', kit); ctl('tempo', Math.max(40, Math.min(240, Math.round(bpm)))); };
+const boxReset = () => { boxOff(); boxAt = boxPrep = -1; boxWait = 0; boxSlip = false; boxArmed = null; };
+function boxTick(stuck, dt) {
+  const l = song.bars; if (!l || audio || drumBy !== 'box' || !viaPiano()) return;
+  if (stuck) { boxWait += dt; if (boxWait > 0.4) boxOff(); return; }
+  if (boxWait > 0.06) boxSlip = true; boxWait = 0;
+  const now = songT + (game.wait ? -0.001 : 0.04); let i = boxAt; while (i + 1 < l.length && l[i + 1].t <= now) i++;
+  if (i !== boxAt) { boxAt = i; if (!boxOn && boxArmed === i) { ctl('rhythmOn', true); boxOn = true; boxSlip = false; } if (l[i].kit === undefined) boxOff(); }
+  const n = l[i + 1]; if (!n || boxPrep === i + 1 || songT < n.t - n.spb) return;
+  boxPrep = i + 1; if (!(n.first || boxSlip || (n.kit !== undefined && !boxOn))) return;
+  boxOff(); boxArmed = n.kit === undefined ? null : i + 1; if (boxArmed !== null) boxArm(n.kit, 60 / n.spb * n.mul * rate());
 }
-function boxTick() {
-  const l = song.arrangement && song.arrangement.parts; if (!l || game.wait || drumBy !== 'box' || !viaPiano()) return;
-  let i = boxAt; while (i + 1 < l.length && l[i + 1].t <= songT) i++;
-  if (i < 0 || i === boxAt) return; const from = boxAt; boxAt = i;
-  if (from < 0 || l.slice(from + 1, i + 1).some(p => p.first)) songBox(l[i].style === 'break' ? 0 : 60 / l[i].spb * rate());
-}
-
 // ---------- band check ----------
 // One question at a time, so the game uses only what this piano really plays.
-const chordsTest = async id => { pianoBand(); for (const c of [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]) { if (id !== beatOn) return; for (const n of c) pianoNote(2, n, 95, 0.7); await nap(850); } };
+const chordsTest = async id => { ownSounds = false; pianoBand(); for (const c of [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]) { if (id !== beatOn) return; for (const n of c) pianoNote(2, n, 95, 0.7); await nap(850); } };
 const BAND = [
   { id: 'chords', ask: 'You should hear four piano chords, one after another.', run: id => { singMode = false; guide(true); return chordsTest(id); }, yes: () => 2, no: () => 1 },
   { id: 'chords in song mode', ask: 'Same four chords, sent another way. Do you hear them now?', run: id => { singMode = true; guide(true); return chordsTest(id); }, yes: () => 2, no: () => { singMode = false; guide(true); return 2; } },
-  { id: 'drum notes', ask: 'You should hear eight drum hits: low, high, low, high.', run: async id => { for (let i = 0; i < 8 && id === beatOn; i++) { pianoNote(9, i % 2 ? 38 : 36, 115, 0.1); await nap(350); } }, yes: () => { drumBy = 'notes'; return 4; }, no: () => 3 },
-  { id: 'built-in drums', ask: 'You should hear a steady drum beat for about five seconds.', run: async id => { songBox(110); await nap(5000); if (id === beatOn) songBox(0); }, yes: () => { drumBy = 'box'; return 4; }, no: () => { drumBy = 'none'; return 4; } },
+  { id: 'own sounds', ask: 'You should hear four low bass notes, then two synth chords. Does it sound like that, and not like a piano?', run: async id => { ownSounds = true; pianoBand(73); for (const n of [45, 45, 48, 43]) { if (id !== beatOn) return; pianoNote(1, n, 110, 0.4); await nap(450); } for (const c of [[57, 60, 64], [55, 59, 62]]) { if (id !== beatOn) return; for (const n of c) pianoNote(2, n, 95, 0.9); await nap(1050); } }, yes: () => 3, no: () => { ownSounds = false; return 3; } },
+  { id: 'drum notes', ask: 'You should hear eight drum hits: low, high, low, high.', run: async id => { for (let i = 0; i < 8 && id === beatOn; i++) { pianoNote(9, i % 2 ? 38 : 36, 115, 0.1); await nap(350); } }, yes: () => { drumBy = 'notes'; return 5; }, no: () => 4 },
+  { id: 'built-in drums', ask: 'You should hear a steady drum beat for about five seconds.', run: async id => { boxArm(2, 110); ctl('rhythmOn', true); boxOn = true; await nap(5000); if (id === beatOn) boxOff(); }, yes: () => { drumBy = 'box'; return 5; }, no: () => { drumBy = 'none'; return 5; } },
 ];
 let bandStep = 0; const heardBand = [];
 function askBand(n) {
-  const id = ++beatOn; bandStep = n; if (boxOn) songBox(0); const k = BAND[n], end = !k;
+  const id = ++beatOn; bandStep = n; boxOff(); const k = BAND[n], end = !k;
   $('bandBox').hidden = false; for (const b of ['bandYes', 'bandNo', 'bandAgain']) $(b).hidden = end;
   $('bandAsk').textContent = k ? k.ask : heardBand.every(h => / no$/.test(h)) ? 'The piano played none of it. Send me a screenshot of this box.' : 'Saved. Songs now use what worked. If one still sounds wrong, send me a screenshot of this box.';
   $('bandOut').textContent = heardBand.join('\n') + (end ? `\nSent: ${info.sent}, failed: ${info.failed}${info.error ? ` (${info.error})` : ''}. Firmware: ${info.hello}` : '');
-  if (k) k.run(id); else { store.set('singMode', singMode); store.set('drumBy', drumBy); }
+  if (k) k.run(id); else { store.set('singMode', singMode); store.set('drumBy', drumBy); store.set('ownSounds', ownSounds); }
 }
 const answerBand = yes => { const k = BAND[bandStep]; heardBand.push(`${k.id}: ${yes ? 'YES' : 'no'}`); askBand(yes ? k.yes() : k.no()); };
 $('bandCheck').onclick = needKb(() => { heardBand.length = 0; if (drumming) drums(false); askBand(0); });
@@ -6151,8 +6193,10 @@ function setup() { // new part, option or restart
   const off = +$('sync').value / 1000;
   notes = C.fitToRange(Music.thin(part.notes, $('level').value), lo, hi).map(n => ({ ...n, t: n.t + off }));
   game = mkGame(notes); held.clear(); holding.clear();
-  back = audio ? [] : song.remix ? Music.asMidi(song.arrangement) : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, ch: b.ch === 9 ? 9 : 2, vel: 60 })));
+  // The rewritten backing is only for the piano's speaker. Through the phone, songs stay as they were.
+  back = audio ? [] : viaPiano() && song.pianoBack ? song.pianoBack.map(n => ({ ...n, ch: n.pitch < 48 ? 1 : 2, vel: 84 })) : song.remix ? Music.asMidi(song.arrangement, song.feel) : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, ch: b.ch === 9 ? 9 : 2, vel: 60 })));
   if (!audio && $('tune').value === 'always') back = back.concat(notes.map(n => ({ ...n, ch: 3, vel: 100 })));
+  if (!audio && song.bars && viaPiano() && drumBy === 'notes') back = back.concat(Music.drumNotes(song.bars));
   back.sort((a, b) => a.t - b.t); backI = 0;
   length = Math.max(audio ? audioEnd() : 0, ...game.groups.map(g => g.t + 1), 1);
   songT = game.wait ? -2 : -3.2; counted = 9; finished = false; if (audio) audio.currentTime = 0; if (leadGain) duck(false);
@@ -6168,7 +6212,7 @@ const keyHelp = () => kb.ts ? 'On the piano, red means get ready and green means
 function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go').textContent = b; $('over').hidden = false; $('hud').hidden = true; }
 function start() {
   if (finished) setup();
-  audioCtx(); if (audio) audio.playbackRate = rate() / stretched; if (viaPiano()) pianoBand();
+  audioCtx(); if (audio) audio.playbackRate = rate() / stretched; if (viaPiano()) pianoBand((Music.FEELS[song.feel] || {}).pad ?? 0);
   if (drumming) drums(false); ctl('effect', 0); // the background glow can hide the guide lights
   if (kb.ts) { if ($('match').checked) ctl('tone', song.voice ?? +$('tone').value); if ($('quiet').checked) ctl('volume', 0); guide(true); shown.clear(); } // changing the tone might leave follow-along mode, so ask for it again
   sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('hud').hidden = false; $('go').blur();
@@ -6177,7 +6221,7 @@ function start() {
 }
 function pause() {
   if (running && kb.ts && $('quiet').checked) keyVolume(+$('vol').value);
-  if (boxOn) songBox(0); boxAt = -1;
+  boxReset();
   running = false; document.body.classList.remove('live'); if (audio) audio.pause(); showLights(new Map()); if (lock) { lock.release().catch(() => {}); lock = null; }
 }
 $('go').onclick = start;
@@ -6239,7 +6283,7 @@ function frame() {
     }
     const c = Math.ceil(-songT); if (!game.wait && c < counted && c >= 0 && c <= 3) { counted = c; shout(c ? String(c) : 'Go'); if (viaPiano()) click(!c, 110, 0.05); else blip(c ? 72 : 84, 0.08, 0.25); }
     while (backI < back.length && back[backI].t <= songT) { const n = back[backI++]; if (songT - n.t > 0.3) continue; if (viaPiano()) { if (n.ch !== 9 || drumBy === 'notes') pianoNote(n.ch, n.pitch, n.ch === 2 ? 80 : n.vel, n.d / r); } else blip(n.pitch, n.d / r, n.vel / 700, n.ch === 9 ? n.pitch : 0); }
-    boxTick();
+    boxTick(stuck, dt);
     const miss = game.misses; game.update(songT); if (game.misses > miss) { duck(true); stage.miss(); judge('Miss', 'bad'); }
     holding.clear();
     for (const g of game.groups.slice(Math.max(0, game.idx - 8), game.idx + 1)) for (const n of g.notes) {
