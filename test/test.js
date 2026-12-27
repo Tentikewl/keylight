@@ -39,6 +39,10 @@ if (require.main === module) (async () => {
   const got = [], d = new C.BleDecoder(m => got.push(m)); const long = [0xf0, ...Array(40).fill(5), 0xf7];
   for (const m of [[0x90, 60, 1], C.MSG.light(60, 2), C.MSG.volume(9), long]) for (const p of C.blePackets(m, 5000)) { assert(p.length <= 20); d.push(p); }
   assert.deepEqual(got, [[0x90, 60, 1], [0xa1, 60, 2], [0xf0, 0, 2, 1, 0, 0, 9, 0xf7], long]);
+  assert.deepEqual([...C.blePackets(C.MSG.followMode(true), 0)[0]], [0x80, 0x80, 0xf0, 0, 0x71, 1, 0x11, 0, 1, 0xf7]); // same bytes as TuPTuP's factory tool
+  got.length = 0; d.push([0x80, 0x80, 0xf0, 1, 2, 0x81, 0xf7]); assert.deepEqual(got, [[0xf0, 1, 2, 0xf7]]); // standard ending still read
+  assert.deepEqual(C.encodeLight(C.LIGHT_WAYS[3], 60, 2), [0xf0, 5, 0x30, 0x7f, 0x7f, 0x20, 0, 0x71, 1, 60, 5, 0xf7]);
+  assert.deepEqual(C.encodeLight(C.LIGHT_WAYS[4], 60, 1), [0xf0, 5, 0x30, 0x7f, 0x7f, 0x20, 0, 0x15, 1, 1, 127, 0, 0, 0, 0, 1, 12, 0xf7]); assert.equal(C.encodeLight(C.LIGHT_WAYS[4], 40, 1), null);
   got.length = 0; d.push([0x80, 0x80, 0x90, 60, 1, 0x81, 62, 1]); assert.deepEqual(got, [[0x90, 60, 1], [0x90, 62, 1]]);
   console.log('core tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -13,3 +13,7 @@ The light commands were written for the TuPTuP TP-01 and have not been confirmed
 
 Edit the files in `src/`, then run `node build.js` to rebuild `index.html`.
 Tests: `node test/test.js`. Browser tests need Playwright: `cd test && node e2e.js && node ble.js`.
+
+## Credits
+
+The optional PartyKeys light format follows the [PartyKeys protocol](https://protocol.partykeys.org) and [OpenMidi](https://github.com/LinkyJayy/openmidi) (MIT licence).

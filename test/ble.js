@@ -4,11 +4,11 @@ const { chromium } = require('playwright'), assert = require('assert');
 async function finder(b) {
   const p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.addInitScript(() => { window.lit = new Set(); let mode = 0, glow = 1, n = 0;
-    const w = v => { if (!n++) return new Promise(() => {}); const m = [...v].slice(2); if (m[0] === 0xf0 && m[2] === 0x71) mode = m[6]; if (m[0] === 0xf0 && m[2] === 1 && m[3] === 2) glow = m[6]; if (mode && !glow && m[0] === 0xa1) lit.add(m[1]); if (m[0] === 0xa0) m[1] ? lit.delete(m[1]) : lit.clear(); return Promise.resolve(); };
+    const w = v => { if (!n++) return new Promise(() => {}); const m = [...v].slice(2); if (m[0] === 0xf0 && m.slice(1, -1).some(x => x > 127)) return Promise.resolve(); /* like a strict chip: stray byte spoils the command */ if (m[0] === 0xf0 && m[2] === 0x71) mode = m[6]; if (m[0] === 0xf0 && m[2] === 1 && m[3] === 2) glow = m[6]; if (mode && !glow && m[0] === 0xa1) lit.add(m[1]); if (m[0] === 0xa0) m[1] ? lit.delete(m[1]) : lit.clear(); return Promise.resolve(); };
     const ch = { addEventListener() {}, startNotifications: async () => {}, writeValue: w };
     Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => ({ name: 'TuPTuP', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async () => ({ getCharacteristic: async () => ch }), getPrimaryServices: async () => [{ uuid: '0000ffe0-0000-1000-8000-00805f9b34fb' }] }), disconnect() {} } }) } }); });
   const url = 'file://' + require('path').resolve(__dirname, '../index.html'); await p.goto(url); await p.click('#ble'); await p.waitForSelector('#status.on'); await p.waitForTimeout(1700);
-  await p.click('#find1'); await p.screenshot({ path: 'finder1.png' }); for (let i = 0; i < 4; i++) { await p.waitForTimeout(500); assert.equal(await p.evaluate(() => lit.size), 0); await p.click('#fno'); }
+  await p.click('#find1'); await p.screenshot({ path: 'finder1.png' }); for (let i = 0; i < 3; i++) { await p.waitForTimeout(500); assert.equal(await p.evaluate(() => lit.size), 0); await p.click('#fno'); }
   await p.waitForFunction(() => lit.size > 5); await p.screenshot({ path: 'finder.png' }); await p.click('#fyes'); await p.waitForTimeout(100);
   const r = await p.textContent('#report'); assert(/follow: YES/.test(r) && /1 failed/.test(r) && /ffe0/.test(r), r); console.log(r);
   await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => lit.has(60)); // the song now lights the next key

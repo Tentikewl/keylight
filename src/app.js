@@ -11,7 +11,7 @@ const info = {}; // what the keyboard and browser told us, for the light finder'
 const freshInfo = () => Object.assign(info, { name: '', services: '', props: '', sent: 0, failed: 0, error: '', notes: 0, hello: 'no answer', other: [] });
 freshInfo();
 let queue = Promise.resolve();
-function send(msg) { if (kb.out) kb.out(msg); }
+function send(msg) { if (kb.out && msg) kb.out(msg); }
 function connected(out, name, kind, close) {
   kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
@@ -40,7 +40,7 @@ $('ble').onclick = async () => {
     const pr = ch.properties; info.props = pr ? ['read', 'write', 'writeWithoutResponse', 'notify'].filter(k => pr[k]).join(' ') : 'not reported';
     // Some browsers may only have the older writeValue, or no properties list.
     const write = p => {
-      const fast = way.write !== 'ack' && (!pr || pr.writeWithoutResponse !== false);
+      const fast = (!pr || pr.writeWithoutResponse !== false);
       if (fast && ch.writeValueWithoutResponse) return ch.writeValueWithoutResponse(p);
       return !fast && ch.writeValueWithResponse ? ch.writeValueWithResponse(p) : ch.writeValue(p);
     };
@@ -81,7 +81,7 @@ function showLights(want) {
   for (const p of [...shown.keys()]) if (!want.has(p)) { send(C.encodeLight(way, p + lightShift, 0)); shown.delete(p); }
   for (const [p, c] of want) if (shown.get(p) !== c) { send(C.encodeLight(way, p + lightShift, c)); shown.set(p, c); }
 }
-function lightsOff() { if (way.enc === 'note') showLights(new Map()); shown.clear(); send(C.MSG.allOff()); }
+function lightsOff() { if (way.enc !== 'light') showLights(new Map()); shown.clear(); send(C.MSG.allOff()); }
 const needKb = f => () => kb.out ? f() : toast('Connect your keyboard first.');
 function useWay(w) {
   if (w === way) return;
@@ -94,6 +94,10 @@ const CHECKS = [
   { id: 'sound', ask: 'Play a few piano keys now. Does it sound like an organ instead of its normal sound?', yes: 'Yes, organ', no: 'No, same sound', run: () => { useWay(C.LIGHT_WAYS[0]); send(C.MSG.sound(16)); } },
   { id: 'glow off', ask: 'Watch for five seconds. The glow should start moving, then go dark. Did it change at all?', yes: 'Yes, it changed', no: 'No, same as before', run: async id => { send(C.MSG.sound(0)); send(C.MSG.theme(6)); send(C.MSG.effect(3)); await nap(3000); if (id === sweepId) send(C.MSG.effect(0)); } },
   ...C.LIGHT_WAYS.map(w => ({ id: w.id, way: w, ask: 'Every C and G should turn green, then red, then blue. Did only some keys change?', yes: 'Yes, some changed', no: 'No, nothing changed' })),
+  // Some light-up keyboards show notes sent on another channel. A yes here is only noted in the report.
+  { id: 'channels', ask: 'This plays notes for about ten seconds. Do any single keys light up?', yes: 'Yes, some lit', no: 'No, none', run: async id => {
+    for (let ch = 1; ch < 16 && id === sweepId; ch++) { for (const v of [0x90, 0x80]) { for (const p of [60, 64, 67]) send([v | ch, p, v === 0x90 ? 60 : 0]); await nap(v === 0x90 ? 500 : 120); } }
+  } },
 ];
 let step = -1; const answers = [];
 const nap = ms => new Promise(r => setTimeout(r, ms));

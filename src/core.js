@@ -340,18 +340,28 @@ const MSG = {
   followMode: on => cmd(0x71, 1, on ? 1 : 0, 0x11), playMode: on => cmd(0x72, 1, on ? 1 : 0, 0x11),
   theme: v => cmd(1, 1, v), effect: v => cmd(1, 2, v), volume: v => cmd(2, 1, v), sound: v => cmd(2, 2, v),
 };
+// PartyKeys lighting, for keyboards that share its SAM5704 firmware. Message format from
+// https://protocol.partykeys.org and the MIT-licensed https://github.com/LinkyJayy/openmidi
+const PARTY = [0xf0, 0x05, 0x30, 0x7f, 0x7f, 0x20, 0x00];
+MSG.partyPalette = on => on ? [0xf0, 0x7f, 0x30, 0x7f, 0x7f, 0x20, 0x00, 0x0f, 0x05, 0xf7] : [...PARTY, 0x71, 0, 0xf7];
+MSG.partyRgb = on => on ? [...PARTY, 0x0f, 0x01, 0xf7] : null;
+const SLOT = [0, 1, 5, 10, 3, 12, 7, 26]; // our colour numbers -> PartyKeys palette
+const RGB = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+
 // Ways a keyboard might accept "light this key". The light finder tries them in order.
-// write: how Bluetooth delivers it. enter/leave: a mode the keyboard must be in first.
+// mode: a mode the keyboard must be in first.
 const LIGHT_WAYS = [
-  { id: 'direct', name: 'direct light command', enc: 'light', write: 'fast' },
-  { id: 'direct-ack', name: 'direct light command, confirmed', enc: 'light', write: 'ack' },
-  { id: 'follow', name: 'follow-the-lights mode', enc: 'light', write: 'fast', mode: 'followMode' },
-  { id: 'follow-ack', name: 'follow-the-lights mode, confirmed', enc: 'light', write: 'ack', mode: 'followMode' },
-  { id: 'play', name: 'play mode', enc: 'light', write: 'fast', mode: 'playMode' },
-  { id: 'note', name: 'plain notes', enc: 'note', ch: 0, write: 'fast' },
-  { id: 'note16', name: 'plain notes, channel 16', enc: 'note', ch: 15, write: 'fast' },
+  { id: 'direct', enc: 'light' },
+  { id: 'follow', enc: 'light', mode: 'followMode' },
+  { id: 'play', enc: 'light', mode: 'playMode' },
+  { id: 'party-palette', enc: 'palette', mode: 'partyPalette' },
+  { id: 'party-rgb', enc: 'rgb', mode: 'partyRgb' },
 ];
-const encodeLight = (way, p, c) => way.enc === 'note' ? (c ? [0x90 | way.ch, p & 127, 20 + c] : [0x80 | way.ch, p & 127, 0]) : MSG.light(p, c);
+function encodeLight(way, p, c) { // null when this method cannot reach the key
+  if (way.enc === 'palette') return [...PARTY, 0x71, 1, p & 127, SLOT[c], 0xf7];
+  if (way.enc === 'rgb') return p < 48 || p > 83 ? null : [...PARTY, 0x15, 1, ...RGB[c].flatMap(v => v ? [1, 127] : [0, 0]), 1, p - 48, 0xf7];
+  return MSG.light(p, c);
+}
 function parseHello(m) {
   if (m[0] !== 0xf0 || m[1] !== 0 || m[2] !== 0x5e || m[3] !== 1 || m.length < 16) return null;
   const d = m.slice(5, 15);
@@ -360,11 +370,11 @@ function parseHello(m) {
 function blePackets(msg, ms, max = 20) {
   const h = 0x80 | (ms >> 7 & 63), ts = 0x80 | (ms & 127);
   if (msg[0] !== 0xf0) return [Uint8Array.from([h, ts, ...msg])];
-  const out = []; let rest = [...msg];
-  if (rest.length + 3 <= max) return [Uint8Array.from([h, ts, ...rest.slice(0, -1), ts, 0xf7])];
+  // No timestamp before the closing F7. The standard has one, but TuPTuP's own tool leaves it out,
+  // and its keyboards may treat that extra byte as part of the command.
+  const out = [], rest = [...msg];
   out.push(Uint8Array.from([h, ts, ...rest.splice(0, max - 2)]));
-  while (rest.length > max - 2) out.push(Uint8Array.from([h, ...rest.splice(0, max - 1)]));
-  out.push(Uint8Array.from([h, ...rest.slice(0, -1), ts, 0xf7]));
+  while (rest.length) out.push(Uint8Array.from([h, ...rest.splice(0, max - 1)]));
   return out;
 }
 class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
@@ -374,6 +384,7 @@ class BleDecoder { // Bluetooth MIDI packet -> plain MIDI messages
     let i = 1, data = [];
     const need = s => (s & 0xf0) === 0xc0 || (s & 0xf0) === 0xd0 ? 1 : 2;
     while (i < b.length) {
+      if (this.sys && b[i] === 0xf7 && b[i + 1] !== 0xf7) { this.cb([...this.sys, 0xf7]); this.sys = null; i++; continue; } // end without a timestamp
       if (b[i] & 128) { // timestamp, maybe followed by a status byte
         i++;
         if (i >= b.length) break;
