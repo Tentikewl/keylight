@@ -22,7 +22,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
       if (id === 0x7301) mode = d[0];
       if (id === 0x0507) reply(5, 7, 4, 0, 1, 2, 3);
       if (id === 0x0409) { lit.clear(); reply(4, 9, 1, 1); }
-      if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
+      if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; if (n >> 7 > 0 && (n >> 7 < 9 || n >> 7 === 23)) lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
     };
     // Keys arrive only on the second channel, as seen on a real TS01 in Bluefy. twice: on both channels.
     const say = (f, a) => setTimeout(() => f({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2); let ts = 0;
@@ -48,6 +48,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.click('#drum'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#drum');
   await p.click('#beatPiano'); await p.waitForFunction(() => sent.some(m => (m[0] & 128) && m[2] === 0x99 && m[3] === 36) && sent.some(m => m[2] === 0xc1));
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
-  for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
+  for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G
+  await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

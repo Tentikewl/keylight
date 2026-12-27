@@ -130,7 +130,9 @@ function onMidi(m) {
 const shown = new Map(); let sweepId = 0;
 function showLights(want) {
   if (kb.ts) {
-    if (want.size === shown.size && [...want].every(([p, c]) => shown.get(p) === c)) return;
+    const same = want.size === shown.size && [...want].every(([p, c]) => shown.get(p) === c);
+    if (same && (!want.size || !running || wall() - litAt < 1200)) return; // say it again now and then, in case one got lost
+    litAt = wall();
     shown.clear(); for (const [p, c] of want) shown.set(p, c);
     return sendTs();
   }
@@ -138,7 +140,7 @@ function showLights(want) {
   for (const [p, c] of want) if (shown.get(p) !== c) { send(C.encodeLight(way, p + lightShift, c)); shown.set(p, c); }
 }
 // Bluetooth is slow, so only the newest set of lights waits in line.
-let tsBusy = false, tsAgain = false;
+let litAt = 0, tsBusy = false, tsAgain = false;
 function sendTs() {
   if (tsBusy) { tsAgain = true; return; }
   tsBusy = true; tsAgain = false;
@@ -194,13 +196,13 @@ function showReport() {
     `Channel: ${info.props || 'USB'}`, `Services: ${info.services || 'none listed'}`, `Tests: ${answers.join(', ') || 'none'}`, `Other data: ${info.other.join(' | ') || 'none'}`].join('\n');
 }
 $('fcopy').onclick = showReport;
-async function sweep() {
+async function sweep(one) {
   const id = ++sweepId;
-  for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
+  for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, one || i + 1]))); await new Promise(r => setTimeout(r, 35)); }
   if (id === sweepId) lightsOff();
 }
 $('t1').onclick = needKb(() => { sweepId++; ctl('effect', 0); showLights(new Map([[60, C.COLOR.green]])); });
-$('t2').onclick = needKb(sweep);
+$('t2').onclick = needKb(() => sweep());
 $('t3').onclick = needKb(() => { sweepId++; lightsOff(); });
 $('shift').value = lightShift; $('shift').onchange = e => { lightsOff(); lightShift = +e.target.value; store.set('shift', lightShift); };
 for (const k of ['sound', 'theme', 'effect', 'tone']) $(k).onchange = e => { if (e.target.value !== '') needKb(() => ctl(k, +e.target.value))(); };
@@ -480,14 +482,15 @@ function setup() { // new part, option or restart
   over(b ? `Best: ${b.score.toLocaleString()} ${starText(b.stars)}` : 'Ready?', !game.groups.length ? 'None of these notes fit your key range. Set the range again under Piano.'
     : part.kind === 'fret' ? 'This song only has guitar-style buttons, so the five colours become C, D, E, F and G. The rhythm is right, but the notes will not match the tune.'
     : part.kind === 'auto' ? 'Keylight worked out these notes by listening, so expect some odd ones.'
-    : game.wait ? 'Practice: the song waits for you. Orange is the next key, white means press it now.' : 'Keys light up orange, then turn white when it is time. On long notes, keep the key down until the bar runs out.', 'Play');
+    : game.wait ? `Practice: the song waits for you. ${keyHelp()}` : `${keyHelp()} On long notes, keep the key down until the bar runs out.`, 'Play');
 }
+const keyHelp = () => kb.ts ? 'On the piano, red means get ready and green means press now.' : 'Keys light up orange, then turn white when it is time.';
 function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go').textContent = b; $('over').hidden = false; $('hud').hidden = true; }
 function start() {
   if (finished) setup();
   audioCtx(); if (audio) audio.playbackRate = rate(); if (viaPiano()) pianoBand();
   if (drumming) drums(false); ctl('effect', 0); // the background glow can hide the guide lights
-  if (kb.ts) { if ($('match').checked) ctl('tone', song.voice ?? +$('tone').value); if ($('quiet').checked) ctl('volume', 0); }
+  if (kb.ts) { if ($('match').checked) ctl('tone', song.voice ?? +$('tone').value); if ($('quiet').checked) ctl('volume', 0); guide(true); shown.clear(); } // changing the tone might leave follow-along mode, so ask for it again
   sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('hud').hidden = false; $('go').blur();
   navigator.wakeLock?.request('screen').then(l => { if (running) lock = l; else l.release(); }).catch(() => {}); // both hands are on the piano, so stop the phone going to sleep
   if (kb.out && !info.notes) setTimeout(() => { if (running && !info.notes) toast('Keylight has not heard your keyboard yet. You can tap the piano on screen.'); }, 9000);
@@ -515,16 +518,17 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && run
 addEventListener('pagehide', () => ctl('allOff'));
 showSync();
 
-// Two lights to learn: orange is coming up, white is now. A held key stays white until it is time to let go.
+// Two lights to learn: red is coming up, green is now. A held key stays green until it is time to let go.
+// Only these: TuPTuP's own app never sends palette colours outside 1-7 and replaces 0, so others may stay dark.
 const holding = new Map(); // keys being held, lit until it is time to let go
-const NEXT = 109, NOW = 100, PRACTICE = { 1: 13, 2: 12, 3: 11, 5: 11 };
+const NEXT = 103, NOW = 104, PRACTICE = { 1: 13, 2: 12, 3: 11, 5: 11 };
 let screenLit = new Map();
 function arcadeLights(now) {
   const m = new Map(), s = new Map(), base = game.lights(songT, now);
   if (songT < 0 && songT > -3 && notes[0]?.t - songT > 1) for (let i = 0; i < 9; i++) m.set(lo + Math.round(i * (hi - lo) / 8), songT > -1 ? NOW : NEXT); // the count-in uses the same two colours
   else for (let i = game.idx; i < game.groups.length && game.groups[i].t - songT < 0.9 && m.size < 9; i++) for (const n of game.groups[i].notes) if (!n.state && !m.has(n.pitch) && !game.dark.has(n.pitch)) { const hot = game.groups[i].t - songT < 0.14; m.set(n.pitch, hot ? NOW : NEXT); s.set(n.pitch, hot ? 12 : 11); }
   for (const p of holding.keys()) { m.delete(p); m.set(p, NOW); s.set(p, 12); }
-  for (const [p, c] of base) if (c === C.COLOR.red && !m.has(p)) { m.set(p, c); s.set(p, 13); }
+  for (const [p, c] of base) if (c === C.COLOR.red && !m.has(p)) s.set(p, 13);
   screenLit = s; return kb.ts ? m : base;
 }
 let slow = 0, quality = Math.min(2, devicePixelRatio || 1), frames = 0;
@@ -556,7 +560,7 @@ function frame() {
       else if (held.has(n.by)) { game.score += Math.round(dt * 200 * game.multiplier(songT)); holding.set(n.by, n.pitch % 12); }
       else if (songT > n.t + 0.1) { n.drop = true; duck(true); judge('Let go too soon', 'bad'); }
     }
-    if (game.wait) { const l = game.lights(songT, now); screenLit = new Map([...l].map(([p, c]) => [p, PRACTICE[c] ?? 12])); showLights(kb.ts ? new Map([...l].map(([p, c]) => [p, c === C.COLOR.red ? c : c === C.COLOR.green ? NOW : NEXT])) : l); } else showLights(arcadeLights(now));
+    if (game.wait) { const l = game.lights(songT, now); screenLit = new Map([...l].map(([p, c]) => [p, PRACTICE[c] ?? 12])); showLights(kb.ts ? new Map([...l].filter(([, c]) => c !== C.COLOR.red).map(([p, c]) => [p, c === C.COLOR.green ? NOW : NEXT])) : l); } else showLights(arcadeLights(now));
     if (songT >= length || (game.done && !audio && backI >= back.length && songT > game.groups.at(-1)?.t + 1.2)) finish();
   } else screenLit = new Map();
   if (audio && meter) { meter.getByteFrequencyData(levels); meter.getByteTimeDomainData(wave); }
@@ -569,7 +573,7 @@ function finish() {
   const acc = Math.round(game.accuracy() * 100), full = game.hits === game.total && !game.wrong;
   over(`${acc}% accurate`, `${game.hits} of ${game.total} notes, ${game.wrong} wrong keys, best streak ${game.best}.` + (game.wait ? '' : ` ${game.rating.perfect} perfect, ${game.rating.great} great, ${game.rating.good} good.`), 'Play again');
   $('result').hidden = false; $('stars').textContent = starText(stars); $('final').textContent = game.score.toLocaleString(); $('record').textContent = full ? 'Full combo!' : record && old ? 'New best score' : ''; stage.boom();
-  if (kb.out) sweep().then(() => stars > 4 && finished && sweep()).then(() => { if (finished && $('effect').value !== '') ctl('effect', +$('effect').value); });
+  if (kb.out) sweep(kb.ts ? NEXT : 0).then(() => stars > 4 && finished && sweep(kb.ts ? NEXT : 0)).then(() => { if (finished && $('effect').value !== '') ctl('effect', +$('effect').value); });
 }
 
 // ---------- score and messages ----------

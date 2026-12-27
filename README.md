@@ -1,6 +1,6 @@
 # Keylight
 
-A 3D rhythm game you play on a real light-up piano. Notes fly down a road through hell towards a burning portal that dances to the music. Keys on the piano light up orange when they are next and white when it is time, and good streaks set everything on fire.
+A 3D rhythm game you play on a real light-up piano. Notes fly down a road through hell towards a burning portal that dances to the music. Keys on the piano light up red when they are next and green when it is time, and good streaks set everything on fire.
 
 - **iPhone:** open the page in the Bluefy browser.
 - **Android or computer:** open the page in Chrome.
