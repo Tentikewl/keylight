@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keylight recording reader</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:20px 16px 40px;background:#17151c;color:#f3eff8;font:17px/1.5 system-ui,sans-serif}
+h1{font-size:24px;margin:0 0 8px}p{color:#aaa2b8;margin:0 0 16px}[hidden]{display:none!important}
+label,button{display:block;width:100%;box-sizing:border-box;text-align:center;font:inherit;font-weight:650;padding:14px;border-radius:10px;border:0;margin:0 0 12px;background:#ffc45c;color:#241a05;cursor:pointer}
+button.b{background:#322d3e;color:#f3eff8}label:focus-within,button:focus-visible{outline:3px solid #5aa2ff}input{position:absolute;opacity:0;width:1px;height:1px}
+progress{width:100%;height:12px;accent-color:#ffc45c}textarea{width:100%;box-sizing:border-box;height:300px;background:#221f2a;color:#f3eff8;border:1px solid #3a3547;border-radius:10px;padding:10px;font:13px/1.45 ui-monospace,monospace}
+#msg{color:#f3eff8}
+</style></head><body>
+<h1>Read the recording</h1>
+<p>Pick the file starting with “sysdiagnose” that you saved to Files. It is read on this phone and never uploaded. Only the keyboard's messages are shown.</p>
+<label>Choose the sysdiagnose file<input id="f" type="file"></label>
+<progress id="bar" max="1" value="0" hidden></progress><p id="msg" role="status"></p>
+<div id="res" hidden><button id="copy">Copy the text</button><button id="save" class="b">Share as a file instead</button><textarea id="out" readonly aria-label="Keyboard messages"></textarea></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+
+// Walks a .tar or .tar.gz stream and keeps only the Bluetooth logs, so a huge file never sits in memory.
+async function findLogs(blob, progress) {
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer()), gz = head[0] === 0x1f && head[1] === 0x8b;
+  let read = 0;
+  const src = blob.stream().getReader();
+  let stream = new ReadableStream({ async pull(c) { const { done, value } = await src.read(); if (done) return c.close(); read += value.length; progress(read / blob.size); c.enqueue(value); } });
+  if (gz) stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  const rd = stream.getReader(); let buf = new Uint8Array(0), pos = 0;
+  const more = async () => { const { done, value } = await rd.read(); if (done) return false; buf = value; pos = 0; return true; };
+  const take = async (n, keep) => {
+    const out = keep ? new Uint8Array(n) : null; let got = 0;
+    while (got < n) { if (pos >= buf.length && !(await more())) return null; const k = Math.min(n - got, buf.length - pos); if (keep) out.set(buf.subarray(pos, pos + k), got); pos += k; got += k; }
+    return out || true;
+  };
+  const td = new TextDecoder(), str = (b, o, n) => { const s = b.subarray(o, o + n), z = s.indexOf(0); return td.decode(z < 0 ? s : s.subarray(0, z)); };
+  const logs = []; let long = '';
+  try {
+    for (;;) {
+      const h = await take(512, true); if (!h) break;
+      if (h.every(x => !x)) continue;
+      if (str(h, 257, 5) !== 'ustar') throw new Error('not a tar file');
+      const size = h[124] & 128 ? h.slice(128, 136).reduce((a, x) => a * 256 + x, 0) : parseInt(str(h, 124, 12).trim() || '0', 8), type = String.fromCharCode(h[156]), pad = (512 - size % 512) % 512;
+      const name = long || (str(h, 345, 155) ? str(h, 345, 155) + '/' : '') + str(h, 0, 100);
+      if (type === 'x' || type === 'L') {
+        const d = await take(size, true); if (!d) break;
+        const s = td.decode(d), m = type === 'x' ? s.match(/\d+ path=([^\n]*)\n/) : null; long = type === 'L' ? s.replace(/\0.*$/s, '') : m ? m[1] : long;
+      } else {
+        long = '';
+        if (/\.pklg$/i.test(name) && !/\/\._/.test(name) && size < 3e8) { const d = await take(size, true); if (!d) break; logs.push({ name, data: d }); }
+        else if (size && !(await take(size))) break;
+      }
+      if (pad && !(await take(pad))) break;
+    }
+  } catch (e) { if (!logs.length) throw e; }
+  return logs;
+}
+
+// Apple PacketLogger records -> Bluetooth LE attribute reads, writes and notifications.
+function readLog(d) {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength), recs = [], part = new Map(); let p = 0, conn = new Map(), serial = 0;
+  const le = d.length > 4 && d[2] === 0 && d[3] === 0 && (d[0] || d[1]);
+  while (p + 13 <= d.length) {
+    const len = v.getUint32(p, le); if (len < 9 || p + 4 + len > d.length) break;
+    const t = v.getUint32(p + 4, le) + v.getUint32(p + 8, le) / 1e6, type = d[p + 12], b = d.subarray(p + 13, p + 4 + len); p += 4 + len;
+    if (type === 1 && b[0] === 0x3e && (b[2] === 1 || b[2] === 0x0a || b[2] === 0x29)) conn.set((b[4] | b[5] << 8) & 0xfff, ++serial);
+    if (type !== 2 && type !== 3 || b.length < 4) continue;
+    const h = (b[0] | b[1] << 8) & 0xfff, pb = b[1] >> 4 & 3, key = type * 4096 + h, body = b.subarray(4, 4 + (b[2] | b[3] << 8));
+    let x;
+    if (pb === 1) { const o = part.get(key); if (!o) continue; x = new Uint8Array(o.length + body.length); x.set(o); x.set(body, o.length); } else x = body;
+    if (x.length < 4) { part.set(key, x); continue; }
+    const need = (x[0] | x[1] << 8) + 4;
+    if (x.length < need) { part.set(key, x); continue; }
+    part.delete(key);
+    if ((x[2] | x[3] << 8) !== 4) continue;
+    const a = x.subarray(4, need), op = a[0], out = type === 2;
+    if ([0x12, 0x52, 0x1b, 0x1d].includes(op) && a.length > 3) recs.push({ t, id: `${h}/${conn.get(h) || 0}`, out, op, att: a[1] | a[2] << 8, val: a.slice(3) });
+  }
+  return recs;
+}
+
+// The keyboard's connection is the one whose data looks like Bluetooth MIDI: two marker bytes, then a MIDI message.
+const midiLike = b => b.length >= 4 && b[0] >= 0x80 && b[0] < 0xc0 && b[1] >= 0x80 && b[2] >= 0x80;
+function keyboardText(recs) {
+  const by = new Map();
+  for (const r of recs) { const g = by.get(r.id) || by.set(r.id, { recs: [], score: 0 }).get(r.id); g.recs.push(r); if (midiLike(r.val)) g.score++; }
+  const good = [...by.values()].filter(g => g.score >= 3 && g.score > g.recs.length * 0.2);
+  if (!good.length) return null;
+  const g = good.sort((a, b) => a.recs.at(-1).t - b.recs.at(-1).t).at(-1), t0 = g.recs[0].t, LIMIT = 1500; // newest keyboard connection
+  const line = r => `${(r.t - t0).toFixed(2)} ${r.out ? 'app' : 'kbd'} ${r.att.toString(16)}${r.op === 0x12 ? 'w' : ''}: ${hex(r.val.subarray(0, 64))}${r.val.length > 64 ? ' …' : ''}`;
+  return { count: g.recs.length, text: [`Keylight recording 1. ${g.recs.length} messages, ${good.length} keyboard connections.`, ...g.recs.slice(0, LIMIT).map(line), ...(g.recs.length > LIMIT ? [`${g.recs.length - LIMIT} more not shown`] : [])].join('\n') };
+}
+
+$('f').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; $('res').hidden = true; $('bar').hidden = false; $('msg').textContent = 'Reading. Keep this page open.';
+  try {
+    if (!self.DecompressionStream) throw new Error('This needs iOS 16.4 or newer.');
+    let last = 0; const logs = /\.pklg$/i.test(f.name) ? [{ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }]
+      : await findLogs(f, x => { if (x - last > .01 || x === 1) { last = x; $('bar').value = x; $('msg').textContent = `Reading, ${Math.round(x * 100)}%. Keep this page open.`; } });
+    if (!logs.length) throw new Error('There is no Bluetooth log in this file. The Bluetooth profile was probably not installed, or the phone was not restarted afterwards.');
+    const recs = logs.flatMap(l => { try { return readLog(l.data); } catch { return []; } }).sort((a, b) => a.t - b.t), r = keyboardText(recs);
+    if (!r) throw new Error(`Found the Bluetooth log, but no keyboard messages in it (${recs.length} messages from other devices). Record again, and start the sysdiagnose straight after playing.`);
+    $('out').value = r.text; $('res').hidden = false; $('msg').textContent = `Done. Found ${r.count} keyboard messages.`;
+  } catch (err) { $('msg').textContent = 'Could not read it: ' + err.message; }
+  $('bar').hidden = true; e.target.value = '';
+};
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText($('out').value); $('copy').textContent = 'Copied. Paste it in the chat.'; } catch { $('out').focus(); $('out').select(); $('copy').textContent = 'Now tap Copy on the selected text'; } };
+$('save').onclick = async () => {
+  const file = new File([$('out').value], 'keyboard-recording.txt', { type: 'text/plain' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+};
+</script></body></html>

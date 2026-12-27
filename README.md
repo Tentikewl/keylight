@@ -17,3 +17,7 @@ Tests: `node test/test.js`. Browser tests need Playwright: `cd test && node e2e.
 ## Credits
 
 The optional PartyKeys light format follows the [PartyKeys protocol](https://protocol.partykeys.org) and [OpenMidi](https://github.com/LinkyJayy/openmidi) (MIT licence).
+
+## Recording reader
+
+`capture.html` reads an iPhone or iPad sysdiagnose on the device itself and shows only the keyboard's Bluetooth messages. Nothing is uploaded. Test: `cd test && node capture.js`.
