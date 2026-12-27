@@ -433,7 +433,6 @@ const LIGHT_WAYS = [
   { id: 'play', name: 'play mode', enc: 'light', write: 'fast', mode: 'playMode' },
   { id: 'note', name: 'plain notes', enc: 'note', ch: 0, write: 'fast' },
   { id: 'note16', name: 'plain notes, channel 16', enc: 'note', ch: 15, write: 'fast' },
-  { id: 'effect', name: 'whole-keyboard light effect', enc: 'light', write: 'fast', effect: true },
 ];
 const encodeLight = (way, p, c) => way.enc === 'note' ? (c ? [0x90 | way.ch, p & 127, 20 + c] : [0x80 | way.ch, p & 127, 0]) : MSG.light(p, c);
 function parseHello(m) {
@@ -621,29 +620,36 @@ function useWay(w) {
 }
 
 // ---------- light finder ----------
+const CHECKS = [
+  { id: 'sound', ask: 'Play a few piano keys now. Does it sound like an organ instead of its normal sound?', yes: 'Yes, organ', no: 'No, same sound', run: () => { useWay(C.LIGHT_WAYS[0]); send(C.MSG.sound(16)); } },
+  { id: 'glow off', ask: 'Watch for five seconds. The glow should start moving, then go dark. Did it change at all?', yes: 'Yes, it changed', no: 'No, same as before', run: async id => { send(C.MSG.sound(0)); send(C.MSG.theme(6)); send(C.MSG.effect(3)); await nap(3000); if (id === sweepId) send(C.MSG.effect(0)); } },
+  ...C.LIGHT_WAYS.map(w => ({ id: w.id, way: w, ask: 'Every C and G should turn green, then red, then blue. Did only some keys change?', yes: 'Yes, some changed', no: 'No, nothing changed' })),
+];
 let step = -1; const answers = [];
-const FINAL = 'direct';
+const nap = ms => new Promise(r => setTimeout(r, ms));
 async function tryWay() {
-  const id = ++sweepId, w = C.LIGHT_WAYS[step], nap = ms => new Promise(r => setTimeout(r, ms));
-  $('fh').textContent = `Test ${step + 1} of ${C.LIGHT_WAYS.length}`; $('fp').textContent = 'Watch the keyboard. Did any keys light up?';
+  const id = ++sweepId, k = CHECKS[step];
+  $('fh').textContent = `Test ${step + 1} of ${CHECKS.length}`; $('fp').textContent = k.ask; $('fyes').textContent = k.yes; $('fno').textContent = k.no;
   $('fyes').hidden = $('fno').hidden = $('fagain').hidden = $('fstop').hidden = false; $('report').hidden = $('fcopy').hidden = true;
-  useWay(w); await nap(250); if (id !== sweepId) return;
-  if (w.effect) { send(C.MSG.theme(6)); send(C.MSG.effect(2)); return; }
+  if (!k.way) return k.run(id);
+  useWay(k.way); await nap(250); if (id !== sweepId) return;
+  send(C.MSG.effect(0)); await nap(150); if (id !== sweepId) return; // a background effect can hide single-key lights
   // Every C and G across the keyboard, so an octave mix-up cannot hide a working light.
   for (const c of [2, 1, 3]) { const m = new Map(); for (let p = 36; p <= 96; p++) if (p % 12 === 0 || p % 12 === 7) m.set(p, c); showLights(m); await nap(900); if (id !== sweepId) return; }
   lightsOff();
 }
 $('find1').onclick = needKb(() => { answers.length = 0; step = 0; $('finder').hidden = false; tryWay(); });
 $('fagain').onclick = needKb(() => tryWay());
-$('fno').onclick = needKb(() => { answers.push(`${C.LIGHT_WAYS[step].id}: no`); if (++step < C.LIGHT_WAYS.length) tryWay(); else endFinder(null); });
-$('fyes').onclick = needKb(() => { const w = C.LIGHT_WAYS[step]; answers.push(`${w.id}: YES`); endFinder(w); });
+function answer(yes) {
+  const k = CHECKS[step]; answers.push(`${k.id}: ${yes ? 'YES' : 'no'}`);
+  if (yes && k.way) endFinder(k.way); else if (++step < CHECKS.length) tryWay(); else endFinder(null);
+}
+$('fno').onclick = needKb(() => answer(false)); $('fyes').onclick = needKb(() => answer(true));
 $('fstop').onclick = () => endFinder(null);
 function endFinder(w) {
-  sweepId++; lightsOff(); if (w && w.effect) send(C.MSG.effect(0));
-  const good = w && !w.effect ? w : null;
-  useWay(good || C.LIGHT_WAYS.find(x => x.id === FINAL)); store.set('way', way.id);
-  $('fh').textContent = good ? 'Found it' : w ? 'Partly working' : 'No lights yet';
-  $('fp').textContent = good ? 'Saved. Now press Light middle C. If the wrong key lights, change the octave menu below.' : 'Press a few piano keys, then tap Refresh and send a screenshot of this report.';
+  sweepId++; lightsOff(); useWay(w || C.LIGHT_WAYS[0]); store.set('way', way.id);
+  $('fh').textContent = w ? 'Found it' : 'No lights yet';
+  $('fp').textContent = w ? 'Saved. Now press Light middle C. If the wrong key lights, change the octave menu below.' : 'Press a few piano keys, then tap Refresh and send a screenshot of this report.';
   $('fyes').hidden = $('fno').hidden = $('fagain').hidden = $('fstop').hidden = true; $('fcopy').hidden = $('report').hidden = false; showReport();
 }
 function showReport() {
@@ -656,7 +662,7 @@ async function sweep() {
   for (let p = lo; p <= hi && id === sweepId; p++) { showLights(new Map([0, 1, 2, 3, 4, 5, 6].filter(i => p - i >= lo).map(i => [p - i, i + 1]))); await new Promise(r => setTimeout(r, 35)); }
   if (id === sweepId) lightsOff();
 }
-$('t1').onclick = needKb(() => { sweepId++; showLights(new Map([[60, C.COLOR.green]])); });
+$('t1').onclick = needKb(() => { sweepId++; send(C.MSG.effect(0)); showLights(new Map([[60, C.COLOR.green]])); });
 $('t2').onclick = needKb(sweep);
 $('t3').onclick = needKb(() => { sweepId++; lightsOff(); });
 $('shift').value = lightShift; $('shift').onchange = e => { lightsOff(); lightShift = +e.target.value; store.set('shift', lightShift); };
@@ -809,7 +815,7 @@ function over(h, p, b) { $('oh').textContent = h; $('op').textContent = p; $('go
 function start() {
   if (finished) setup();
   audioCtx(); if (audio) audio.playbackRate = +$('speed').value;
-  if ($('effect').value !== '') send(C.MSG.effect(0));
+  send(C.MSG.effect(0)); // the background glow can hide the guide lights
   sweepId++; running = true; document.body.classList.add('live'); last = wall(); $('over').hidden = true; $('go').blur(); requestAnimationFrame(frame);
 }
 function pause() { running = false; document.body.classList.remove('live'); if (audio) audio.pause(); showLights(new Map()); }

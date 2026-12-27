@@ -350,7 +350,6 @@ const LIGHT_WAYS = [
   { id: 'play', name: 'play mode', enc: 'light', write: 'fast', mode: 'playMode' },
   { id: 'note', name: 'plain notes', enc: 'note', ch: 0, write: 'fast' },
   { id: 'note16', name: 'plain notes, channel 16', enc: 'note', ch: 15, write: 'fast' },
-  { id: 'effect', name: 'whole-keyboard light effect', enc: 'light', write: 'fast', effect: true },
 ];
 const encodeLight = (way, p, c) => way.enc === 'note' ? (c ? [0x90 | way.ch, p & 127, 20 + c] : [0x80 | way.ch, p & 127, 0]) : MSG.light(p, c);
 function parseHello(m) {
