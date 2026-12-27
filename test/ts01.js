@@ -34,7 +34,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   });
   await p.goto('file://' + path.resolve(__dirname, '../index.html')); await p.click('#ble'); await p.waitForSelector('#status.on');
   assert(await p.isHidden('#find1') && await p.isHidden('#soundL'));
-  await p.click('#t1'); await p.waitForFunction(() => lit.size === 1 && lit.get(60) === 4);
+  await p.click('#pianoTabB'); await p.click('#t1'); await p.waitForFunction(() => lit.size === 1 && lit.get(60) === 4);
   await p.waitForFunction(() => /Firmware: 1\.2\.3\. Lights: [2-9] accepted, 0 refused/.test(document.getElementById('raw').textContent));
   await p.screenshot({ path: 'ts01.png', fullPage: true });
   await p.click('#t2'); await p.waitForFunction(() => most >= 7); await p.waitForFunction(() => lit.size === 0, null, { timeout: 8000 }); // 7 keys needs a split message
@@ -42,7 +42,12 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.evaluate(() => { key(76, true); key(69); up2(); }); await p.waitForFunction(() => info.notes === 3 && info.last === 69); await p.waitForTimeout(100);
   assert.deepEqual(await p.evaluate(() => [info.notes, held.size]), [3, 1]); // the copy was dropped, and both releases in one packet were read (E4 is still down)
   await p.selectOption('#effect', '2'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,8,7,3,1,0,0,247'));
-  await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
+  // tones, volume and notes for the piano's own speaker
+  await p.selectOption('#tone', '64'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,14,3,64,0,0,247'));
+  await p.selectOption('#tone', '100'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,15,3,0,0,0,247'));
+  await p.click('#drum'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#drum');
+  await p.click('#beatPiano'); await p.waitForFunction(() => sent.some(m => (m[0] & 128) && m[2] === 0x99 && m[3] === 36) && sent.some(m => m[2] === 0xc1));
+  await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

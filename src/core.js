@@ -289,7 +289,7 @@ const COLOR = { off: 0, red: 1, green: 2, blue: 3, yellow: 4, purple: 5, cyan: 6
 class Game {
   constructor(notes, { wait = true, single = false, ahead = false, accept = 'exact', win = 0.18 } = {}) {
     this.groups = groupNotes(notes, single);
-    Object.assign(this, { wait, ahead, accept, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map() });
+    Object.assign(this, { wait, ahead, accept, win, idx: 0, hits: 0, misses: 0, wrong: 0, streak: 0, best: 0, score: 0, flash: new Map(), dark: new Map(), charge: 0, overUntil: -1e9, rating: { perfect: 0, great: 0, good: 0 }, last: null });
     this.total = this.groups.reduce((s, g) => s + g.notes.length, 0);
   }
   get next() { return this.groups[this.idx]; }
@@ -301,7 +301,7 @@ class Game {
       const g = this.next;
       if (g.notes.every(n => n.state === 1)) { this.idx++; continue; }
       if (this.wait || t <= g.t + this.win) break;
-      for (const n of g.notes) if (!n.state) { n.state = 2; this.misses++; this.streak = 0; }
+      for (const n of g.notes) if (!n.state) { n.state = 2; this.misses++; this.streak = 0; this.charge = Math.max(0, this.charge - 0.05); }
       this.idx++;
     }
   }
@@ -312,9 +312,13 @@ class Game {
       const n = left.find(n => n.pitch === pitch) || (this.accept !== 'exact' && left.find(n => (n.pitch - pitch) % 12 === 0)) || (this.accept === 'any' && left[0]);
       if (!n) continue;
       // With "any key", one press plays the whole chord.
-      if (this.accept === 'any') for (const o of left) if (o !== n) { o.state = 1; this.hits++; this.dark.set(o.pitch, wall + 90); }
-      n.state = 1; this.hits++; this.streak++; this.best = Math.max(this.best, this.streak);
-      this.score += 50 * Math.min(4, 1 + Math.floor(this.streak / 10));
+      if (this.accept === 'any') for (const o of left) if (o !== n) { o.state = 1; o.by = pitch; this.hits++; this.dark.set(o.pitch, wall + 90); }
+      n.state = 1; n.by = pitch; this.hits++; this.streak++; this.best = Math.max(this.best, this.streak);
+      const off = Math.abs(this.groups[i].t - t), rating = off <= 0.05 ? 'perfect' : off <= 0.1 ? 'great' : 'good'; this.rating[rating]++;
+      this.last = { rating, note: n, late: t > this.groups[i].t };
+      // Forty clean hits fill the overdrive bar. It then goes off by itself, because both hands are busy.
+      if (!this.over(t) && (this.charge += 1 / 40) >= 1) { this.charge = 0; this.overUntil = t + 12; }
+      this.score += (rating === 'perfect' ? 100 : rating === 'great' ? 75 : 50) * this.multiplier(t);
       this.dark.set(n.pitch, wall + 90); // brief dark gap, so a repeated key visibly lights again
       this.update(t);
       return true;
@@ -331,6 +335,9 @@ class Game {
     for (const [p, until] of this.flash) if (wall < until) { if (!m.has(p)) m.set(p, COLOR.red); } else this.flash.delete(p);
     return m;
   }
+  over(t) { return t < this.overUntil; }
+  multiplier(t) { return Math.min(4, 1 + Math.floor(this.streak / 10)) * (this.over(t) ? 2 : 1); }
+  stars() { const a = this.accuracy(); return [0.5, 0.7, 0.85, 0.95].filter(x => a >= x).length + 1; }
   accuracy() { const n = this.hits + this.misses + this.wrong; return n ? this.hits / n : 0; }
 }
 
@@ -371,13 +378,32 @@ const isTs = name => /tuptup ts/i.test(name || '');
 const tsCmd = (a, b, data = []) => [0xf0, 0, a, b, data.length, ...data, 0xf7];
 const ts3 = v => [v & 127, v >> 7 & 127, v >> 14 & 127];
 const TS_COLOR = [0, 3, 4, 5, 6, 7, 8, 23]; // our colour numbers -> theirs
+// The TS01's tone numbers, from its own app.
+const TONES = {
+  'Synth': [[64, 'Saw lead'], [63, 'Square lead'], [67, 'Charang lead'], [70, 'Bass and lead'], [69, 'Fifths lead'], [65, 'Calliope lead'], [66, 'Chiff lead'], [68, 'Voice lead'], [73, 'Polysynth'], [71, 'New age pad'], [72, 'Warm pad'], [74, 'Choir pad'], [75, 'Bowed pad'], [76, 'Metallic pad'], [77, 'Halo pad'], [78, 'Sweep pad']],
+  'Effects': [[86, 'Sci-fi'], [84, 'Goblins'], [81, 'Crystal'], [82, 'Atmosphere'], [83, 'Brightness'], [85, 'Echoes'], [79, 'Rain'], [80, 'Soundtrack'], [100, 'Drum kit'], [91, 'Applause'], [90, 'Helicopter'], [89, 'Telephone'], [88, 'Birds'], [87, 'Seashore']],
+  'Keys': [[0, 'Grand piano'], [1, 'Warm electric piano'], [2, 'Tremolo electric piano'], [7, 'Electric piano 1'], [9, 'Electric piano 2'], [8, 'Rhodes'], [10, 'Clavinet 1'], [11, 'Clavinet 2'], [18, 'Church organ'], [5, 'Slow organ'], [12, 'Rock organ'], [6, 'Accordion'], [3, 'Soft vibraphone'], [4, 'Harp']],
+  'Guitar and strings': [[13, 'Nylon guitar'], [14, 'Steel guitar'], [15, 'Chorus guitar'], [16, 'Finger bass'], [17, 'Ukulele'], [19, 'Violin'], [20, 'Viola'], [21, 'Cello'], [22, 'Double bass']],
+  'Wind and brass': [[23, 'Piccolo'], [24, 'Flute'], [25, 'Clarinet'], [26, 'Oboe'], [27, 'Bassoon'], [28, 'Soprano sax'], [29, 'Alto sax'], [30, 'Tenor sax'], [31, 'Baritone sax'], [32, 'Trumpet'], [33, 'French horn'], [34, 'Trombone'], [35, 'Tuba']],
+  'Bells and percussion': [[36, 'Glockenspiel'], [37, 'Vibraphone'], [38, 'Celesta'], [39, 'Marimba'], [40, 'Xylophone'], [41, 'Timpani'], [42, 'Bronze bells'], [43, 'Percussion'], [44, 'Chinese percussion']],
+  'Chinese': [[45, 'Erhu'], [46, 'Zhonghu'], [47, 'Gaohu'], [48, 'Morin khuur'], [49, 'Jinghu'], [50, 'Dizi'], [51, 'Suona'], [52, 'Sheng'], [53, 'Hulusi'], [54, 'Guanzi'], [55, 'Xiao'], [56, 'Xun'], [57, 'Guzheng'], [58, 'Pipa'], [59, 'Yangqin'], [60, 'Zhongruan'], [61, 'Daruan'], [62, 'Liuqin']],
+  'World': [[92, 'Sitar'], [93, 'Banjo'], [94, 'Shamisen'], [95, 'Koto'], [96, 'Kalimba'], [97, 'Bagpipe'], [98, 'Harmonica'], [99, 'Tango accordion']],
+};
+const RHYTHMS = [[17, 'Metal'], [13, 'Funk 1'], [14, 'Funk 2'], [15, 'Funk 3'], [2, 'Pop rock 1'], [3, 'Pop rock 2'], [4, 'Pop rock 3'], [5, 'Pop rock 4'], [11, 'Blues'], [16, 'Jazz']];
 const TS = {
   hello: () => tsCmd(5, 7), // asks for the firmware version
   guide: on => tsCmd(0x73, 1, ts3(on ? 1 : 0)), // follow-along mode
   allOff: () => tsCmd(4, 9),
-  // One message holds every key that should be lit and replaces the previous set. 30 keys is the limit.
-  lights: map => { const l = [...map].slice(0, 30); return l.length ? tsCmd(5, 14, [l.length, ...l.flatMap(([p, c]) => ts3(TS_COLOR[c] << 7 | p & 127))]) : TS.allOff(); },
+  // One message holds every key that should be lit and replaces the previous set. It may carry 30 bytes, so 9 keys.
+  // Colours of 100 and up are the keyboard's own palette numbers plus 100.
+  lights: map => { const l = [...map].slice(0, 9); return l.length ? tsCmd(5, 14, [l.length, ...l.flatMap(([p, c]) => ts3((c >= 100 ? c - 100 : TS_COLOR[c]) << 7 | p & 127))]) : TS.allOff(); },
   theme: v => tsCmd(0x2b, 14, [v, ...Array(28).fill(0)]), // zeros mean the keyboard's own colours for that theme
+  tone: v => v >= 100 ? tsCmd(0x10, 15, ts3(v - 100)) : tsCmd(0x10, 14, ts3(v)), // 0-99 are tones, 100 is a drum kit
+  volume: v => [0xf0, 0x5c, 0x77, v, 0xf7], // the keys' own sound, 0-127
+  reverb: on => tsCmd(0x50, 9, ts3(on ? 1 : 0)),
+  rhythm: v => tsCmd(0x38, 14, ts3(v)),
+  rhythmOn: on => tsCmd(0x30, 9, ts3(on ? 1 : 0)),
+  tempo: v => tsCmd(0x22, 14, ts3(v)),
   effect: v => v ? tsCmd(8, 7, ts3(v - 1)) : null, // 0 is only used to quiet the TP-01, not needed here
 };
 function parseTs(m) {
@@ -485,6 +511,6 @@ F5:0.75:hap- F5:0.25:py E5:1:birth- C5:1:day D5:1:to C5:3:you!`,
   'r:1 C:3 G:3 G:3 C:3 C:3 F:3 C:2 G:1 C:3'),
 ];
 
-const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, blePackets, BleDecoder, STARTERS, tempoMap };
+const api = { noteName, parseMidi, parseChart, parseIni, openSng, loadNotes, fitToRange, groupNotes, Game, MSG, COLOR, LIGHT_WAYS, encodeLight, parseHello, isTs, TS, parseTs, tsPackets, blePackets, BleDecoder, STARTERS, TONES, RHYTHMS, tempoMap };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

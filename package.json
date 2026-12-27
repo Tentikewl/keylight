@@ -1,0 +1,1 @@
+{"name":"keylight","private":true,"scripts":{"build":"node build.js","audio":"node build-audio.js"},"devDependencies":{"@fontsource-variable/archivo":"^6.0.1","esbuild":"0.28.2","three":"0.188.0"}}
