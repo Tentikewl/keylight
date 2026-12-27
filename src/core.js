@@ -403,6 +403,7 @@ const TS = {
   volume: v => [0xf0, 0x5c, 0x77, v, 0xf7], // the keys' own sound, 0-127
   reverb: on => tsCmd(0x50, 9, ts3(on ? 1 : 0)),
   rhythm: v => tsCmd(0x38, 14, ts3(v)),
+  percussion: on => tsCmd(0x1b, 9, ts3(on ? 1 : 0)), // the piano's own setting that turns the keys into drum pads
   rhythmVolume: v => tsCmd(0x39, 14, ts3(v)),
   rhythmOn: on => tsCmd(0x30, 9, ts3(on ? 1 : 0)),
   tempo: v => tsCmd(0x22, 14, ts3(v)),

@@ -53,10 +53,11 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   // Drums only sound in play-and-sing mode here, as in TuPTuP's app. By default that is the mode in use, and never both.
   assert(await p.evaluate(() => modes[0x7201] === 1 && !modes[0x7301]));
   await p.evaluate(() => { heardDrums.length = 0; }); await p.click('#bandCheck'); await p.waitForFunction(() => /Tap every/.test(bandAsk.textContent), null, { timeout: 45000 });
-  assert.deepEqual(await p.evaluate(() => [heardDrums.map(d => d.sing), band.some(m => m[0] === 0x99), band.some(m => m[0] === 0x93), band.some(m => m[0] === 0x92)]), [[1, 0, 1], true, true, true]);
+  assert.deepEqual(await p.evaluate(() => [heardDrums.map(d => d.sing), band.some(m => m[0] === 0x99), band.every(m => m[0] >> 4 !== 12 || m[1] === 0)]), [[1, 0, 1], true, true]); // never another instrument
+  await p.waitForFunction(() => { const at = f => sent.findLastIndex(f); return at(m => m.join() === '240,0,16,14,3,0,0,0,247') > at(m => m[2] === 0x30) && sent.some(m => m.join() === '240,0,27,9,3,0,0,0,247'); }, null, { timeout: 5000 }); // keys go back to piano afterwards
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   await p.click('#wayBtns button:nth-child(1)'); await p.click('#bandSave');
-  assert.deepEqual(await p.evaluate(() => [store.get('drumWay'), boxOn, /1 song mode beat: YES[^]*failed: 0[^]*3009/.test(bandOut.textContent), modes[0x7201], modes[0x7301] || 0]), [{ sing: true, by: 'box', own: false }, false, true, 1, 0]);
+  assert.deepEqual(await p.evaluate(() => [store.get('drumWay'), boxOn, /1 song mode beat: YES[^]*failed: 0[^]*3009/.test(bandOut.textContent), modes[0x7201], modes[0x7301] || 0]), [{ sing: true, by: 'box' }, false, true, 1, 0]);
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.evaluate(() => { band.length = 0; }); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   await p.waitForTimeout(3600); // the first chord is written to last 2.5 seconds, but rings on while practice waits
   assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x91 && m[2]).length, band.filter(m => m[0] === 0x81).length]), [1, 0]);
