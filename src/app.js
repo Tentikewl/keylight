@@ -14,7 +14,10 @@ let queue = Promise.resolve();
 function send(msg) { if (kb.out && msg) return kb.out(msg); }
 // The TS and TP keyboards need different messages for the same thing. Unsupported ones are skipped.
 function ctl(name, v) { const f = (kb.ts ? C.TS : C.MSG)[name]; if (f) send(f(v)); }
-function guide(on) { if (kb.ts) { send(C.TS.sing(on && singMode)); return send(C.TS.guide(on && !singMode)); } if (way.mode) return send(C.MSG[way.mode](on)); }
+function guide(on) { if (kb.ts) return tsMode(on ? (singMode ? 'sing' : 'guide') : ''); if (way.mode) return send(C.MSG[way.mode](on)); }
+// TuPTuP's app uses drums only in play-and-sing mode, and turns them off in follow-along mode. Never ask for both.
+let tsNow = '';
+function tsMode(want) { let p; if (tsNow && tsNow !== want) p = send(C.TS[tsNow](false)); tsNow = want; return want ? send(C.TS[want](true)) : p; }
 const TP_ONLY = ['find1', 'soundL'], TS_ONLY = ['toneL', 'nextTone', 'reverbL', 'rhythmBox', 'matchL', 'quietL', 'tsNote', 'bandCheck'], menus = {};
 function showMenus() {
   for (const id of TP_ONLY) $(id).hidden = kb.ts; for (const id of TS_ONLY) $(id).hidden = !kb.ts;
@@ -27,7 +30,7 @@ function connected(out, name, kind, close) {
   kb.ts = C.isTs(name); showMenus(); kb.out = out; kb.kind = kind; kb.close = close; shown.clear();
   $('status').textContent = `Connected: ${name}`; $('status').className = 'on';
   $('ble').hidden = $('usb').hidden = true; $('drop').hidden = false;
-  info.name = `${name} (${kind})`; ctl('hello'); guide(true); ctl('allOff'); showHeard();
+  info.name = `${name} (${kind})`; tsNow = ''; ctl('hello'); guide(true); ctl('allOff'); showHeard();
   if (kb.ts && !store.get('routeSet', false)) { $('route').value = 'piano'; store.set('route', 'piano'); store.set('routeSet', true); showSync(); } // the TS01 plays the band itself unless told otherwise
 }
 function disconnected(why) {
@@ -141,6 +144,7 @@ function onMidi(m) {
   if (st === 0x90 && m[2]) { info.notes++; info.last = m[1]; showHeard(); keyDown(m[1], true); }
   else if (st === 0x80 || st === 0x90) keyUp(m[1]);
   else if (kb.ts) {
+    if (m[0] === 0xf0 && m[1] === 0 && [0x22, 0x30, 0x38, 0x39, 0x72, 0x73].includes(m[2])) (info.acks ||= {})[m.slice(2, 4).map(x => x.toString(16).padStart(2, '0')).join('')] = m.slice(5, 9).join('.');
     const r = C.parseTs(m); if (!r) return;
     if (r.firmware) info.hello = r.firmware; else info[r.light ? 'litOk' : 'litNo']++;
     showHeard();
@@ -247,7 +251,8 @@ const viaPiano = () => $('route').value === 'piano' && !!kb.out;
 // Notes for the piano to play itself, on its own speaker. Short messages use the normal Bluetooth MIDI form.
 const playing = new Map(), stuck = () => running && game.wait && game.next && songT === game.next.t;
 function pianoNote(part, p, v, sec) { // part: 9 drums, 1 bass, 2 chords, 3 tune
-  const ch = part === 9 ? 9 : part === 2 && ownSounds ? 2 : 1; if (part === 1 && p < 40) p += 12; // the piano's small speaker cannot play very low notes
+  if (part === 9 && drumBy === 'perc') { p = { 36: 41, 38: 50 }[p]; if (!p) return; }
+  const ch = part === 9 ? (drumBy === 'perc' ? 3 : 9) : part === 2 && ownSounds ? 2 : 1; if (part === 1 && p < 40) p += 12; // the piano's small speaker cannot play very low notes
   const k = ch << 8 | p; if (playing.has(k)) { send([0x80 | ch, p, 0]); } const me = {}; playing.set(k, me); send([0x90 | ch, p, v]);
   const end = left => { // while practice waits for a key, bass and chords ring on for up to 8 seconds instead of going silent
     if (part < 3 && left && stuck()) return void setTimeout(end, 100, left - 1);
@@ -257,9 +262,9 @@ function pianoNote(part, p, v, sec) { // part: 9 drums, 1 bass, 2 chords, 3 tune
 }
 // Sound numbers here are the piano's own (90 is a helicopter). Unless the band check finds that each channel can have its
 // own instrument, everything uses the plain piano sound on channel 1, which is how TuPTuP's app plays its backing.
-const BASS = 16; let ownSounds = store.get('ownSounds', false);
-const pianoBand = pad => { send([0xc1, ownSounds ? BASS : 0]); if (ownSounds) send([0xc2, pad ?? 73]); };
-let singMode = store.get('singMode', false), drumBy = store.get('drumBy', 'box'), beatOn = 0;
+const BASS = 16, FIRST = { sing: true, by: 'box' }; let ownSounds = false;
+const pianoBand = pad => { send([0xc1, ownSounds ? BASS : 0]); if (ownSounds) send([0xc2, pad ?? 73]); if (drumBy === 'perc') send([0xc3, 41]); };
+let beatOn = 0, { sing: singMode, by: drumBy, vol: drumVol } = store.get('drumWay', FIRST); ownSounds = !!store.get('drumWay', FIRST).own;
 const click = (hi, v, sec) => drumBy === 'notes' ? pianoNote(9, hi ? 37 : 42, v, sec) : pianoNote(1, hi ? 84 : 79, v, sec);
 async function testBeat() {
   const id = ++beatOn; audioCtx();
@@ -270,7 +275,7 @@ $('beatPhone').onclick = testBeat;
 // starts and only the start command is sent on the bar. In practice the beat stops when the song waits, and comes back in time.
 let boxOn = false, boxAt = -1, boxPrep = -1, boxWait = 0, boxSlip = false, boxArmed = null;
 const boxOff = () => { if (boxOn) ctl('rhythmOn', false); boxOn = false; };
-const boxArm = (kit, bpm) => { ctl('rhythm', kit); ctl('tempo', Math.max(40, Math.min(240, Math.round(bpm)))); };
+const boxArm = (kit, bpm) => { if (drumVol) ctl('rhythmVolume', 127); ctl('rhythm', kit); ctl('tempo', Math.max(40, Math.min(240, Math.round(bpm)))); };
 const boxReset = () => { boxOff(); boxAt = boxPrep = -1; boxWait = 0; boxSlip = false; boxArmed = null; };
 function boxTick(stuck, dt) {
   const l = song.bars; if (!l || audio || drumBy !== 'box' || !viaPiano()) return;
@@ -282,27 +287,37 @@ function boxTick(stuck, dt) {
   boxPrep = i + 1; if (!(n.first || boxSlip || (n.kit !== undefined && !boxOn))) return;
   boxOff(); boxArmed = n.kit === undefined ? null : i + 1; if (boxArmed !== null) boxArm(n.kit, 60 / n.spb * n.mul * rate());
 }
-// ---------- band check ----------
-// One question at a time, so the game uses only what this piano really plays.
-const chordsTest = async id => { ownSounds = false; pianoBand(); for (const c of [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]]) { if (id !== beatOn) return; for (const n of c) pianoNote(2, n, 95, 0.7); await nap(850); } };
-const BAND = [
-  { id: 'chords', ask: 'You should hear four piano chords, one after another.', run: id => { singMode = false; guide(true); return chordsTest(id); }, yes: () => 2, no: () => 1 },
-  { id: 'chords in song mode', ask: 'Same four chords, sent another way. Do you hear them now?', run: id => { singMode = true; guide(true); return chordsTest(id); }, yes: () => 2, no: () => { singMode = false; guide(true); return 2; } },
-  { id: 'own sounds', ask: 'You should hear four low bass notes, then two synth chords. Does it sound like that, and not like a piano?', run: async id => { ownSounds = true; pianoBand(73); for (const n of [45, 45, 48, 43]) { if (id !== beatOn) return; pianoNote(1, n, 110, 0.4); await nap(450); } for (const c of [[57, 60, 64], [55, 59, 62]]) { if (id !== beatOn) return; for (const n of c) pianoNote(2, n, 95, 0.9); await nap(1050); } }, yes: () => 3, no: () => { ownSounds = false; return 3; } },
-  { id: 'drum notes', ask: 'You should hear eight drum hits: low, high, low, high.', run: async id => { for (let i = 0; i < 8 && id === beatOn; i++) { pianoNote(9, i % 2 ? 38 : 36, 115, 0.1); await nap(350); } }, yes: () => { drumBy = 'notes'; return 5; }, no: () => 4 },
-  { id: 'built-in drums', ask: 'You should hear a steady drum beat for about five seconds.', run: async id => { boxArm(2, 110); ctl('rhythmOn', true); boxOn = true; await nap(5000); if (id === beatOn) boxOff(); }, yes: () => { drumBy = 'box'; return 5; }, no: () => { drumBy = 'none'; return 5; } },
+// ---------- find the drums ----------
+// Plays every way we know to get drums out of the piano, one after another. The player taps the numbers that worked.
+const useMode = (on, vol) => { singMode = on; guide(true); if (vol) ctl('rhythmVolume', 127); };
+const boxTest = first => async live => { if (first) ctl('rhythmOn', true); boxArm(2, 120); if (!first) ctl('rhythmOn', true); boxOn = true; await nap(4000); if (live()) boxOff(); };
+const hits = by => async live => { drumBy = by; pianoBand(); for (let i = 0; i < 10 && live(); i++) { pianoNote(9, i % 2 ? 38 : 36, 118, 0.12); await nap(380); } };
+const WAYS = [
+  { id: 'song mode beat', run: async live => { useMode(true); await nap(150); await boxTest()(live); }, use: { sing: true, by: 'box' } },
+  { id: 'follow mode beat', run: async live => { useMode(false); await nap(150); await boxTest()(live); }, use: { sing: false, by: 'box' } },
+  { id: 'loud beat', run: async live => { useMode(true, true); await nap(150); await boxTest(true)(live); }, use: { sing: true, by: 'box', vol: true } },
+  { id: 'drum notes', run: async live => { useMode(true); await hits('notes')(live); }, use: { sing: true, by: 'notes' } },
+  { id: 'timpani', run: hits('perc'), use: { sing: true, by: 'perc' } },
+  { id: 'bass and synth', run: async live => { ownSounds = true; pianoBand(73); for (const n of [45, 45, 48, 43]) { if (!live()) return; pianoNote(1, n, 110, 0.4); await nap(420); } for (const c of [[57, 60, 64], [55, 59, 62]]) { if (!live()) return; for (const n of c) pianoNote(2, n, 95, 0.9); await nap(1000); } } },
 ];
-let bandStep = 0; const heardBand = [];
-function askBand(n) {
-  const id = ++beatOn; bandStep = n; boxOff(); const k = BAND[n], end = !k;
-  $('bandBox').hidden = false; for (const b of ['bandYes', 'bandNo', 'bandAgain']) $(b).hidden = end;
-  $('bandAsk').textContent = k ? k.ask : heardBand.every(h => / no$/.test(h)) ? 'The piano played none of it. Send me a screenshot of this box.' : 'Saved. Songs now use what worked. If one still sounds wrong, send me a screenshot of this box.';
-  $('bandOut').textContent = heardBand.join('\n') + (end ? `\nSent: ${info.sent}, failed: ${info.failed}${info.error ? ` (${info.error})` : ''}. Firmware: ${info.hello}` : '');
-  if (k) k.run(id); else { store.set('singMode', singMode); store.set('drumBy', drumBy); store.set('ownSounds', ownSounds); }
+$('wayBtns').append(...WAYS.map((w, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = i + 1; b.setAttribute('aria-pressed', false); b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); return b; }));
+const setDrums = d => { singMode = d.sing; drumBy = d.by; drumVol = !!d.vol; ownSounds = !!d.own; };
+async function findDrums() {
+  const id = ++beatOn, live = () => id === beatOn && !!kb.out; if (drumming) drums(false); boxOff(); ownSounds = false;
+  $('bandBox').hidden = false; $('bandOut').textContent = ''; $('bandSave').hidden = $('wayBtns').hidden = true; for (const b of $('wayBtns').children) b.setAttribute('aria-pressed', false);
+  for (let i = 0; i < WAYS.length && live(); i++) { $('bandAsk').textContent = `Playing number ${i + 1} of ${WAYS.length}`; $('bandNum').textContent = i + 1; await nap(700); if (live()) await WAYS[i].run(live); await nap(500); }
+  if (id !== beatOn) return; boxOff(); setDrums(store.get('drumWay', FIRST)); if (kb.out) { guide(true); pianoBand(); }
+  $('bandNum').textContent = ''; $('bandAsk').textContent = 'Tap every number that had drums, or any sound that was not a piano. Then tap Done. If they were all silent or all piano, just tap Done.';
+  $('bandSave').hidden = $('wayBtns').hidden = false;
 }
-const answerBand = yes => { const k = BAND[bandStep]; heardBand.push(`${k.id}: ${yes ? 'YES' : 'no'}`); askBand(yes ? k.yes() : k.no()); };
-$('bandCheck').onclick = needKb(() => { heardBand.length = 0; if (drumming) drums(false); askBand(0); });
-$('bandYes').onclick = needKb(() => answerBand(true)); $('bandNo').onclick = needKb(() => answerBand(false)); $('bandAgain').onclick = needKb(() => askBand(bandStep));
+function saveDrums() {
+  const yes = WAYS.map((w, i) => $('wayBtns').children[i].getAttribute('aria-pressed') === 'true'), n = WAYS.findIndex((w, i) => yes[i] && w.use);
+  const way = { ...(n >= 0 ? WAYS[n].use : { sing: true, by: 'none' }), own: yes[4] || yes[5] }; setDrums(way); store.set('drumWay', way); if (kb.out) { guide(true); pianoBand(); }
+  $('bandSave').hidden = $('wayBtns').hidden = true;
+  $('bandAsk').textContent = n >= 0 ? 'Saved. Your songs now have drums.' : 'No drums yet. Send me a screenshot of this box, because it shows what the piano answered.';
+  $('bandOut').textContent = [WAYS.map((w, i) => `${i + 1} ${w.id}: ${yes[i] ? 'YES' : 'no'}`).join('\n'), `Sent: ${info.sent}, failed: ${info.failed}${info.error ? ` (${info.error})` : ''}. Firmware: ${info.hello}`, `Answers: ${Object.entries(info.acks || {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`].join('\n');
+}
+$('bandCheck').onclick = needKb(findDrums); $('bandSave').onclick = saveDrums;
 
 // ---------- timing ----------
 const syncKey = () => 'sync.' + (viaPiano() ? 'piano' : 'phone');
@@ -568,7 +583,7 @@ function setup() { // new part, option or restart
   // The rewritten backing is only for the piano's speaker. Through the phone, songs stay as they were.
   back = audio ? [] : viaPiano() && song.pianoBack ? song.pianoBack.map(n => ({ ...n, ch: n.pitch < 48 ? 1 : 2, vel: 84 })) : song.remix ? Music.asMidi(song.arrangement, song.feel) : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, ch: b.ch === 9 ? 9 : 2, vel: 60 })));
   if (!audio && $('tune').value === 'always') back = back.concat(notes.map(n => ({ ...n, ch: 3, vel: 100 })));
-  if (!audio && song.bars && viaPiano() && drumBy === 'notes') back = back.concat(Music.drumNotes(song.bars));
+  if (!audio && song.bars && viaPiano() && (drumBy === 'notes' || drumBy === 'perc')) back = back.concat(Music.drumNotes(song.bars));
   back.sort((a, b) => a.t - b.t); backI = 0;
   length = Math.max(audio ? audioEnd() : 0, ...game.groups.map(g => g.t + 1), 1);
   songT = game.wait ? -2 : -3.2; counted = 9; finished = false; if (audio) audio.currentTime = 0; if (leadGain) duck(false);
@@ -654,7 +669,7 @@ function frame() {
       }
     }
     const c = Math.ceil(-songT); if (!game.wait && c < counted && c >= 0 && c <= 3) { counted = c; shout(c ? String(c) : 'Go'); if (viaPiano()) click(!c, 110, 0.05); else blip(c ? 72 : 84, 0.08, 0.25); }
-    while (backI < back.length && back[backI].t <= songT) { const n = back[backI++]; if (songT - n.t > 0.3) continue; if (viaPiano()) { if (n.ch !== 9 || drumBy === 'notes') pianoNote(n.ch, n.pitch, n.ch === 2 ? 80 : n.vel, n.d / r); } else blip(n.pitch, n.d / r, n.vel / 700, n.ch === 9 ? n.pitch : 0); }
+    while (backI < back.length && back[backI].t <= songT) { const n = back[backI++]; if (songT - n.t > 0.3) continue; if (viaPiano()) { if (n.ch !== 9 || drumBy === 'notes' || drumBy === 'perc') pianoNote(n.ch, n.pitch, n.ch === 2 ? 80 : n.vel, n.d / r); } else blip(n.pitch, n.d / r, n.vel / 700, n.ch === 9 ? n.pitch : 0); }
     boxTick(stuck, dt);
     const miss = game.misses; game.update(songT); if (game.misses > miss) { duck(true); stage.miss(); judge('Miss', 'bad'); }
     holding.clear();

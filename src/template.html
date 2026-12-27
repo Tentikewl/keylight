@@ -32,6 +32,7 @@ h2{font:850 25px/1 var(--num);font-stretch:62%;text-transform:uppercase;word-spa
 section{border-top:1px solid var(--line);padding:22px 0 12px}
 section label{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:6px;min-height:44px}section select{max-width:210px;min-width:0;text-align-last:right}
 #log{font-size:14px;color:var(--dim);min-height:20px}#raw,#report{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0;color:var(--dim);user-select:text;-webkit-user-select:text}
+#bandNum{font:800 72px/1 var(--display,inherit);margin:0;color:var(--ink,#f7efe0)}#bandNum:empty{display:none}#wayBtns button{min-width:52px;min-height:52px;font-size:20px}#wayBtns button[aria-pressed=true]{background:#f7efdf;color:#0b0504}
 #bpm{width:70px;text-align:right}#tap{width:100%;min-height:96px;border-radius:3px;font-size:19px}
 body.inplay{overflow:hidden;position:fixed;inset:0}body.inplay header{display:none}
 #play{position:fixed;inset:0;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -81,9 +82,9 @@ body.live #toast{bottom:auto;top:max(76px,calc(env(safe-area-inset-top) + 68px))
   <label class="check"><input id="realOnly" type="checkbox"> Hide rhythm-only songs</label></div>
  </div>
  <div id="pianoTab" hidden>
-  <section><h2>Where the music plays</h2><p>The check asks up to five quick questions and sets up the band to suit your piano.</p>
-   <div class="row"><button id="bandCheck" class="main" hidden>Check the piano's band</button><button id="beatPhone">Beat on the phone</button></div>
-   <div id="bandBox" hidden><p id="bandAsk" role="status"></p><div class="row"><button id="bandYes" class="main">Yes</button><button id="bandNo">No, or it sounded wrong</button><button id="bandAgain">Repeat</button></div><pre id="bandOut"></pre></div>
+  <section><h2>Where the music plays</h2><p>No drums in your songs? Tap below. The piano plays six numbered sounds, and you tap the ones with drums.</p>
+   <div class="row"><button id="bandCheck" class="main" hidden>Find the drums</button><button id="beatPhone">Beat on the phone</button></div>
+   <div id="bandBox" hidden><p id="bandNum"></p><p id="bandAsk" role="status"></p><div class="row" id="wayBtns" hidden></div><button id="bandSave" class="main" hidden>Done</button><pre id="bandOut"></pre></div>
    <label>Play songs on <select id="route"><option value="phone">Phone or headphones</option><option value="piano">Piano's own speaker</option></select></label>
    <p>The piano plays a simpler version of the band with its built-in sounds. If the piano also shows up in your iPhone's Bluetooth settings as a speaker, connect it there and keep this on “Phone” for the full mix.</p>
    <h2>Fix the timing</h2><p id="calibMsg" role="status">Do this again whenever you change speakers or headphones.</p>

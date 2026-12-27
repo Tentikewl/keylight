@@ -12,7 +12,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
 (async () => {
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.addInitScript(() => {
-    window.lit = new Map(); window.most = 0; window.sent = []; const mode = {}; let buf = [], cb, cb2;
+    window.lit = new Map(); window.most = 0; window.sent = []; const mode = window.modes = {}; window.heardDrums = []; let buf = [], cb, cb2;
     const tell = a => setTimeout(() => cb({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2);
     const reply = (...m) => tell([0xad, 0xe5, 0xf0, 0, ...m, 0xe5, 0xf7]);
     // Notes must be bare. Anything else, such as a Bluetooth MIDI header, counts as bad.
@@ -23,6 +23,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
       buf.push(...a); if (buf[buf.length - 1] !== 0xf7) return; const m = buf; buf = [];
       if (m.length !== m[4] + 6) return; const id = m[2] << 8 | m[3], d = m.slice(5, -1);
       if (id === 0x7301 || id === 0x7201) mode[id] = d[0];
+      if (id === 0x3009) { if (d[0]) heardDrums.push({ sing: mode[0x7201] || 0 }); reply(0x30, 9, 3, d[0], 0, 0); }
       if (id === 0x0507) reply(5, 7, 4, 0, 1, 2, 3);
       if (id === 0x0409) { lit.clear(); reply(4, 9, 1, 1); }
       if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; if (n >> 7 > 0 && (n >> 7 < 9 || n >> 7 === 23)) lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
@@ -49,13 +50,13 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.selectOption('#tone', '64'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,14,3,64,0,0,247'));
   await p.selectOption('#tone', '100'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,15,3,0,0,0,247'));
   await p.click('#drum'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#drum');
-  // the band check: chords fail in normal mode, work in song mode, drum notes fail, built-in drums work
-  await p.click('#bandCheck'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91).length >= 12 && band.some(m => m.join() === '193,0'));
-  await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,114,1,3,1,0,0,247'));
-  await p.click('#bandYes'); await p.waitForFunction(() => band.some(m => m.join() === '193,16') && band.some(m => m[0] === 0x92)); // own sounds: bass on 1, synth on 2
-  await p.click('#bandNo'); await p.evaluate(() => { band.length = band.findIndex(m => m[0] === 0x99) + 1 || 0; }); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 38)); await p.evaluate(() => { sent.length = 0; });
-  await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#bandYes');
-  assert.deepEqual(await p.evaluate(() => [store.get('singMode'), store.get('drumBy'), boxOn, /no[^]*YES[^]*no[^]*no[^]*YES[^]*failed: 0/.test(bandOut.textContent)]), [true, 'box', false, true]);
+  // Drums only sound in play-and-sing mode here, as in TuPTuP's app. By default that is the mode in use, and never both.
+  assert(await p.evaluate(() => modes[0x7201] === 1 && !modes[0x7301]));
+  await p.evaluate(() => { heardDrums.length = 0; }); await p.click('#bandCheck'); await p.waitForFunction(() => /Tap every/.test(bandAsk.textContent), null, { timeout: 45000 });
+  assert.deepEqual(await p.evaluate(() => [heardDrums.map(d => d.sing), band.some(m => m[0] === 0x99), band.some(m => m[0] === 0x93), band.some(m => m[0] === 0x92)]), [[1, 0, 1], true, true, true]);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  await p.click('#wayBtns button:nth-child(1)'); await p.click('#bandSave');
+  assert.deepEqual(await p.evaluate(() => [store.get('drumWay'), boxOn, /1 song mode beat: YES[^]*failed: 0[^]*3009/.test(bandOut.textContent), modes[0x7201], modes[0x7301] || 0]), [{ sing: true, by: 'box', own: false }, false, true, 1, 0]);
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.evaluate(() => { band.length = 0; }); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   await p.waitForTimeout(3600); // the first chord is written to last 2.5 seconds, but rings on while practice waits
   assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x91 && m[2]).length, band.filter(m => m[0] === 0x81).length]), [1, 0]);
