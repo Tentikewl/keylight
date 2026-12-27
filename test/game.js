@@ -35,7 +35,7 @@ const fake = () => {
   const speaker = async p => { // the piano plays the band, the screen piano works, misses count
     await p.click('#pianoTabB'); await p.selectOption('#route', 'piano'); if (shots) await p.screenshot({ path: shots + '/piano.png', fullPage: true });
     await p.click('#songsTabB'); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); await p.click('summary'); await p.selectOption('#accept', 'exact'); await p.click('#go'); await p.waitForFunction(() => songT > 1.2);
-    assert(await p.evaluate(() => audio === null && midi.some(m => m[0] === 0x99 && m[1] === 36) && midi.some(m => (m[0] & 15) === 2))); if (shots) await p.screenshot({ path: shots + '/king.png' });
+    assert(await p.evaluate(() => audio === null && midi.filter(m => m[0] === 0x91).length > 3 && sys.some(m => m[2] === 0x30 && m[5] === 1))); if (shots) await p.screenshot({ path: shots + '/king.png' });
     await p.waitForFunction(() => game.misses > 1); const hits = await p.evaluate(() => game.hits);
     for (let i = 0; i < 40 && await p.evaluate(() => game.hits) === hits; i++) { const q = await p.evaluate(() => { const n = game.next; return n && Math.abs(n.t - songT) < 0.12 ? stage.keyScreen(n.notes[0].pitch) : null; }); if (q) await p.touchscreen.tap(q.x, q.y); await p.waitForTimeout(25); }
     assert(await p.evaluate(() => game.hits) > hits, 'tapping the screen');

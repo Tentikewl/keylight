@@ -12,7 +12,7 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
 (async () => {
   const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 390, height: 844 } }), errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.addInitScript(() => {
-    window.lit = new Map(); window.most = 0; window.sent = []; let mode = 0, buf = [], cb, cb2;
+    window.lit = new Map(); window.most = 0; window.sent = []; const mode = {}; let buf = [], cb, cb2;
     const tell = a => setTimeout(() => cb({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2);
     const reply = (...m) => tell([0xad, 0xe5, 0xf0, 0, ...m, 0xe5, 0xf7]);
     // Notes must be bare. Anything else, such as a Bluetooth MIDI header, counts as bad.
@@ -22,14 +22,14 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
       const a = [...v]; sent.push(a); if (a.length > 16) throw Error('too long'); if (!buf.length && a[0] !== 0xf0) return notesIn(a);
       buf.push(...a); if (buf[buf.length - 1] !== 0xf7) return; const m = buf; buf = [];
       if (m.length !== m[4] + 6) return; const id = m[2] << 8 | m[3], d = m.slice(5, -1);
-      if (id === 0x7301) mode = d[0];
+      if (id === 0x7301 || id === 0x7201) mode[id] = d[0];
       if (id === 0x0507) reply(5, 7, 4, 0, 1, 2, 3);
       if (id === 0x0409) { lit.clear(); reply(4, 9, 1, 1); }
       if (id === 0x050e) { lit.clear(); for (let i = 0; i < d[0]; i++) { const n = d[1 + i * 3] | d[2 + i * 3] << 7; if (n >> 7 > 0 && (n >> 7 < 9 || n >> 7 === 23)) lit.set(n & 127, n >> 7); } most = Math.max(most, lit.size); reply(5, 14, 1, 1); }
     };
     // Keys arrive only on the second channel, as seen on a real TS01 in Bluefy. twice: on both channels.
     const say = (f, a) => setTimeout(() => f({ target: { value: new DataView(Uint8Array.from(a).buffer) } }), 2); let ts = 0;
-    window.key = (n, twice) => { if (!mode) return; const a = [0xbe, 128 | ts++ & 127, 0x90, n, 30]; say(cb2, a); if (twice) say(cb, a); };
+    window.key = (n, twice) => { if (!mode[0x7301] && !mode[0x7201]) return; const a = [0xbe, 128 | ts++ & 127, 0x90, n, 30]; say(cb2, a); if (twice) say(cb, a); };
     window.up2 = () => say(cb2, [0x85, 0xa3, 0x80, 0x4c, 0, 0xa3, 0x80, 0x45, 0]);
     const ch2 = { uuid: 'second', addEventListener: (_, f) => cb2 = f, startNotifications: async () => {}, properties: { notify: true } };
     const ch = { addEventListener: (_, f) => cb = f, startNotifications: async () => {}, properties: { write: true, writeWithoutResponse: true, notify: true }, writeValueWithResponse: async v => got(v), writeValueWithoutResponse: async v => got(v) };
@@ -49,11 +49,15 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.selectOption('#tone', '64'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,14,3,64,0,0,247'));
   await p.selectOption('#tone', '100'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,16,15,3,0,0,0,247'));
   await p.click('#drum'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#drum');
-  await p.click('#beatPiano'); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 36) && band.some(m => m[0] === 0xc1));
-  await p.check('#singMode'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,114,1,3,1,0,0,247')); await p.uncheck('#singMode');
+  // the band check: chords fail in normal mode, work in song mode, drum notes fail, built-in drums work
+  await p.click('#bandCheck'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91).length >= 12 && band.some(m => m.join() === '193,0'));
+  await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,114,1,3,1,0,0,247'));
+  await p.click('#bandYes'); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 38)); await p.evaluate(() => { sent.length = 0; });
+  await p.click('#bandNo'); await p.waitForFunction(() => sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247')); await p.click('#bandYes');
+  assert.deepEqual(await p.evaluate(() => [store.get('singMode'), store.get('drumBy'), boxOn, /YES[^]*no[^]*YES[^]*failed: 0/.test(bandOut.textContent)]), [true, 'box', false, true]);
   await p.click('#songsTabB'); await p.click('text=Twinkle'); await p.evaluate(() => { band.length = 0; }); await p.click('#go'); await p.waitForFunction(() => songT === 0 && lit.has(60));
   await p.waitForTimeout(3600); // the first chord is written to last 2.5 seconds, but rings on while practice waits
-  assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x92).length, band.filter(m => m[0] === 0x82).length]), [3, 0]);
+  assert.deepEqual(await p.evaluate(() => [band.filter(m => m[0] === 0x91 && m[2]).length, band.filter(m => m[0] === 0x81).length]), [3, 0]);
   for (const n of [1, 2]) { await p.evaluate(() => key(60)); await p.waitForFunction(n => game.hits === n, n); await p.waitForTimeout(700); } // C C, then G
   await p.waitForFunction(() => lit.has(67), null, { timeout: 8000 }).catch(() => { throw Error('next key did not light'); });
   // the wrong key must change nothing: same place, no points, same light
@@ -62,9 +66,11 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.evaluate(() => key(67)); await p.waitForFunction(i => game.idx > i, was[0]);
   // a remix starts in practice too, with the band coming from the piano and no phone audio
   await p.click('#pause'); await p.click('#back'); await p.evaluate(() => { sent.length = band.length = 0; }); await p.click('text=Mountain King'); await p.waitForSelector('#play:not([hidden])'); assert.equal(await p.evaluate(() => route.value + wait.checked + accept.value), 'pianotrueexact');
-  await p.click('#perform'); await p.click('#go'); await p.waitForFunction(() => band.some(m => m[0] === 0x99 && m[1] === 36) && band.filter(m => m[0] >> 4 === 9).length > 12 && audio === null, null, { timeout: 15000 });
+  await p.click('#perform'); await p.click('#go'); await p.waitForFunction(() => band.filter(m => m[0] === 0x91 && m[2]).length > 12 && sent.some(m => m.join() === '240,0,48,9,3,1,0,0,247') && audio === null, null, { timeout: 15000 });
   await p.waitForTimeout(3000);
   assert.deepEqual(await p.evaluate(() => [bad, info.failed, lit.size > 0]), [0, 0, true]); // lights keep going while the band plays
   assert(await p.evaluate(() => { const on = new Map(); for (const [s, n, v] of band) if (s >> 4 === 9 || s >> 4 === 8) { const k = (s & 15) << 8 | n; on.set(k, s >> 4 === 9 && v); } return [...on.values()].filter(Boolean).length < 12; })); // notes are let go
+  assert(await p.evaluate(() => boxOn && band.every(m => (m[0] & 15) === 1 && (m[0] >> 4 !== 12 || m[1] === 0)))); // only channel 1, only the piano sound
+  await p.click('#pause'); assert(await p.evaluate(() => !boxOn && sent.some(m => m.join() === '240,0,48,9,3,0,0,0,247')));
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

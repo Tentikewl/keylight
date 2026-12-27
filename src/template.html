@@ -81,9 +81,9 @@ body.live #toast{bottom:auto;top:max(76px,calc(env(safe-area-inset-top) + 68px))
   <label class="check"><input id="realOnly" type="checkbox"> Hide rhythm-only songs</label></div>
  </div>
  <div id="pianoTab" hidden>
-  <section><h2>Where the music plays</h2><p>Try both beats and pick the one you like.</p>
-   <div class="row"><button id="beatPiano">Beat on the piano</button><button id="beatPhone">Beat on the phone</button></div>
-   <label class="check" id="singL" hidden><input id="singMode" type="checkbox"> No beat from the piano? Tick this and try again</label>
+  <section><h2>Where the music plays</h2><p>The check asks up to four quick questions and sets up the band to suit your piano.</p>
+   <div class="row"><button id="bandCheck" class="main" hidden>Check the piano's band</button><button id="beatPhone">Beat on the phone</button></div>
+   <div id="bandBox" hidden><p id="bandAsk" role="status"></p><div class="row"><button id="bandYes" class="main">Yes</button><button id="bandNo">No, or it sounded wrong</button><button id="bandAgain">Repeat</button></div><pre id="bandOut"></pre></div>
    <label>Play songs on <select id="route"><option value="phone">Phone or headphones</option><option value="piano">Piano's own speaker</option></select></label>
    <p>The piano plays a simpler version of the band with its built-in sounds. If the piano also shows up in your iPhone's Bluetooth settings as a speaker, connect it there and keep this on “Phone” for the full mix.</p>
    <h2>Fix the timing</h2><p id="calibMsg" role="status">Do this again whenever you change speakers or headphones.</p>
