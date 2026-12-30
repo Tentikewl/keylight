@@ -93,5 +93,11 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   const robot = () => p.evaluate(() => { window.bot = setInterval(() => { if (songT === game.next.t) key(game.next.notes[0].pitch); }, 10); });
   await robot(); await p.waitForFunction(() => boxOn, null, { timeout: 8000 }); await p.evaluate(() => clearInterval(bot)); await p.waitForFunction(() => !boxOn, null, { timeout: 5000 });
   await robot(); await p.waitForFunction(() => boxOn, null, { timeout: 8000 });
+  // your own recording plays on the phone, so the piano goes to follow-along mode, where every key sounds by itself, and gets no band
+  await p.evaluate(() => clearInterval(bot)); await p.click('#pause'); await p.click('#back');
+  await p.setInputFiles('#files', path.resolve(__dirname, '../songs/elise.mp3')); await p.waitForFunction(() => /1 read/.test(scan.textContent), null, { timeout: 30000 });
+  await p.click('.song:has-text("Your music")'); await p.click('#go'); await p.waitForFunction(() => running && audio && modes[0x7301] === 1 && !modes[0x7201]);
+  await p.evaluate(() => { band.length = 0; }); await p.waitForFunction(() => lit.size > 0); await p.evaluate(() => key([...lit.keys()][0])); await p.waitForTimeout(500);
+  assert.deepEqual(await p.evaluate(() => [route.value, band.filter(m => m[0] >> 4 === 9).length]), ['piano', 0]);
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

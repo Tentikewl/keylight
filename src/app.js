@@ -249,7 +249,8 @@ for (const [k, d] of [['match', true], ['quiet', false], ['route', 'phone'], ['t
 $('level').after(...[...$('level').options].map(o => { const b = document.createElement('button'); b.type = 'button'; b.textContent = o.text; b.onclick = () => { $('level').value = o.value; $('level').dispatchEvent(new Event('change')); }; b.dataset.v = o.value; return b; }));
 const showLevel = () => { for (const b of document.querySelectorAll('.levels button')) b.setAttribute('aria-pressed', b.dataset.v === $('level').value); };
 $('level').addEventListener('change', showLevel); showLevel();
-const viaPiano = () => $('route').value === 'piano' && !!kb.out;
+// A song with a recording always plays on the phone, because the piano can only play notes.
+const viaPiano = () => $('route').value === 'piano' && !!kb.out && ($('play').hidden || !audio);
 // Notes for the piano to play itself, on its own speaker. Short messages use the normal Bluetooth MIDI form.
 const playing = new Map(), stuck = () => running && game.wait && game.next && songT === game.next.t;
 function pianoNote(part, p, v, sec) { // part: 9 drums, 1 bass, 2 chords, 3 tune
