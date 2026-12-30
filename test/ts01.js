@@ -99,5 +99,12 @@ assert(C.TS.lights(Array.from({ length: 40 }, (_, i) => [40 + i, 1])).every((b, 
   await p.click('.song:has-text("Your music")'); await p.click('#go'); await p.waitForFunction(() => running && audio && modes[0x7301] === 1 && !modes[0x7201]);
   await p.evaluate(() => { band.length = 0; }); await p.waitForFunction(() => lit.size > 0); await p.evaluate(() => key([...lit.keys()][0])); await p.waitForTimeout(500);
   assert.deepEqual(await p.evaluate(() => [route.value, band.filter(m => m[0] >> 4 === 9).length]), ['piano', 0]);
+  // a seven-minute piano piece at 200 beats a minute, both hands on one track: what an easier level leaves out goes to the band
+  const ev = [0, 0xff, 0x51, 3, 0x04, 0x93, 0xe0]; let count = 0;
+  for (let i = 0; i < 5800; i++) { const r = 72 + [0, 3, 7, 12][i % 4], l = i % 4 ? 0 : 48 + i / 16 % 2 * 5; ev.push(0, 0x90, r, 90); count++; if (l) { ev.push(0, 0x90, l | 0, 80); count++; } ev.push(120, 0x80, r, 0); if (l) ev.push(0, 0x80, l | 0, 0); }
+  ev.push(0, 0xff, 0x2f, 0); const u32 = n => [n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255];
+  await p.click('#pause'); await p.click('#back'); await p.setInputFiles('#files', { name: 'Fast Piece.mid', mimeType: 'audio/midi', buffer: Buffer.from([77, 84, 104, 100, ...u32(6), 0, 0, 0, 1, 1, 224, 77, 84, 114, 107, ...u32(ev.length), ...ev]) });
+  await p.waitForFunction(() => /1 read/.test(scan.textContent) && lib.some(s => s.title === 'Fast Piece')); await p.click('.song:has-text("Fast Piece")'); await p.waitForFunction(() => song.title === 'Fast Piece' && !document.getElementById('play').hidden);
+  for (const l of ['easy', 'medium', 'hard']) { const g = await p.evaluate(l => { level.value = l; level.dispatchEvent(new Event('change')); return [notes.length, back.length, audio, Math.round(notes.at(-1).t)]; }, l); console.log(l, ...g); assert(g[0] > 300 && g[1] > 100 && g[0] + g[1] === count && g[2] === null && g[3] > 430); }
   assert.deepEqual(errs, []); await b.close(); console.log('ts01 tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

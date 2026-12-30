@@ -592,10 +592,13 @@ const mkGame = list => new C.Game(list, { wait: $('wait').checked, single: $('si
 function setup() { // new part, option or restart
   pause(); showSync(); part = song.parts[+$('part').value];
   const off = +$('sync').value / 1000;
-  notes = C.fitToRange(Music.thin(part.notes, $('level').value), lo, hi).map(n => ({ ...n, t: n.t + off }));
+  const mine = Music.thin(part.notes, $('level').value);
+  notes = C.fitToRange(mine, lo, hi).map(n => ({ ...n, t: n.t + off }));
   game = mkGame(notes); held.clear(); holding.clear();
   // The rewritten backing is only for the piano's speaker. Through the phone, songs stay as they were.
   back = audio ? [] : viaPiano() && song.pianoBack ? song.pianoBack.map(n => ({ ...n, ch: n.pitch < 48 ? 1 : 2, vel: 84 })) : song.remix ? Music.asMidi(song.arrangement, song.feel) : song.backing.filter(b => b.id !== part.id).flatMap(b => b.notes.map(n => ({ ...n, ch: b.ch === 9 ? 9 : 2, vel: 60 })));
+  // In your own MIDI files, the notes an easier level leaves out move to the band, so the music stays whole.
+  if (!audio && song.files && part.kind === 'piano') { const kept = new Set(mine); back = back.concat(part.notes.filter(n => !kept.has(n)).map(n => ({ ...n, ch: 2, vel: 60 }))); }
   if (!audio && $('tune').value === 'always') back = back.concat(notes.map(n => ({ ...n, ch: 3, vel: 100 })));
   if (!audio && song.bars && viaPiano() && drumBy === 'notes') back = back.concat(Music.drumNotes(song.bars));
   back.sort((a, b) => a.t - b.t); backI = 0;
