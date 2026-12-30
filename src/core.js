@@ -34,7 +34,7 @@ function parseMidi(b) {
   const ppq = dv.getUint16(12);
   if (ppq & 0x8000) throw new Error('This MIDI file uses SMPTE timing, which is not supported');
   let pos = 8 + dv.getUint32(4);
-  const tracks = [], tempos = [];
+  const tracks = [], tempos = [], meters = [];
   while (pos + 8 <= b.length) {
     const id = tag(pos), end = Math.min(b.length, pos + 8 + dv.getUint32(pos + 4));
     let p = pos + 8; pos = end;
@@ -53,6 +53,7 @@ function parseMidi(b) {
       if (st === 0xff) {
         const type = b[p++], len = vlq(), data = b.subarray(p, p + len); p += len;
         if (type === 0x51) tempos.push({ tick, us: data[0] << 16 | data[1] << 8 | data[2] });
+        else if (type === 0x58) meters.push(data[0] + '/' + 2 ** data[1]);
         else if (type === 3 && !tr.name) tr.name = text(data).trim();
         else if (type === 5 || type === 1) tr.texts.push({ tick, text: text(data), lyric: type === 5 });
         else if (type === 0x2f) break;
@@ -70,7 +71,7 @@ function parseMidi(b) {
     for (const q of open.values()) for (const n of q) n.end = tick;
     tracks.push(tr);
   }
-  return { ppq, tracks, toSec: tempoMap(ppq, tempos) };
+  return { ppq, tracks, tempos, meters, toSec: tempoMap(ppq, tempos) };
 }
 
 // ---------- lyrics ----------
@@ -233,6 +234,14 @@ async function openSng(read, size) {
   return { meta, files };
 }
 
+// A MIDI file with drums, one speed and four beats to the bar can use the piano's built-in beats. Bars without drums stay quiet.
+function drumBars(mid) {
+  const hits = mid.tracks.flatMap(t => t.notes.filter(n => n.ch === 9)), us = new Set(mid.tempos.map(t => t.us));
+  if (hits.length < 16 || us.size > 1 || mid.meters.some(m => m !== '4/4')) return;
+  const bar = mid.ppq * 4, spb = mid.toSec(mid.ppq), on = new Set(hits.map(n => Math.floor(n.tick / bar))), kit = spb < 0.4 ? 17 : 2, out = [];
+  for (let i = 0; i <= Math.max(...on) + 1; i++) { const k = on.has(i) ? kit : undefined; out.push({ t: i * 4 * spb, spb, beats: 4, style: 'groove', first: i % 8 === 0 || (i > 0 && out[i - 1].kit !== k), kit: k, mul: 1 }); }
+  return out;
+}
 // files: Map(lowercase name -> async () => bytes)
 const AUDIO = /\.(ogg|opus|mp3|wav|m4a|flac)$/;
 async function loadNotes(files, meta, fallbackTitle) {
@@ -241,7 +250,7 @@ async function loadNotes(files, meta, fallbackTitle) {
   const names = [...files.keys()], midName = files.has('notes.mid') ? 'notes.mid' : names.find(n => /\.midi?$/.test(n)), chartName = names.find(n => /\.chart$/.test(n));
   if (midName) {
     const mid = parseMidi(await files.get(midName)());
-    r = mid.tracks.some(t => /^(PART |HARM\d|T1 GEMS)/i.test(t.name)) ? fromHarmonix(mid) : fromPlainMidi(mid);
+    r = mid.tracks.some(t => /^(PART |HARM\d|T1 GEMS)/i.test(t.name)) ? fromHarmonix(mid) : { ...fromPlainMidi(mid), bars: drumBars(mid) };
   } else if (chartName) r = parseChart(text(await files.get(chartName)()));
   else throw new Error('No notes file found');
   meta = { ...(r.meta || {}), ...meta };
@@ -253,7 +262,7 @@ async function loadNotes(files, meta, fallbackTitle) {
   if (!r.parts.length) throw new Error('No playable notes found');
   return {
     title: stripTags(meta.name) || fallbackTitle, artist: stripTags(meta.artist), charter: stripTags(meta.charter || meta.frets),
-    parts: r.parts, lyrics: r.lyrics, backing: r.backing,
+    parts: r.parts, lyrics: r.lyrics, backing: r.backing, bars: shift ? undefined : r.bars,
     audio: names.filter(n => AUDIO.test(n) && !/^(preview|crowd)/.test(n)),
   };
 }

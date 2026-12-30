@@ -600,7 +600,7 @@ function setup() { // new part, option or restart
   // In your own MIDI files, the notes an easier level leaves out move to the band, so the music stays whole.
   if (!audio && song.files && part.kind === 'piano') { const kept = new Set(mine); back = back.concat(part.notes.filter(n => !kept.has(n)).map(n => ({ ...n, ch: 2, vel: 60 }))); }
   if (!audio && $('tune').value === 'always') back = back.concat(notes.map(n => ({ ...n, ch: 3, vel: 100 })));
-  if (!audio && song.bars && viaPiano() && drumBy === 'notes') back = back.concat(Music.drumNotes(song.bars));
+  if (!audio && song.bars && !song.files && viaPiano() && drumBy === 'notes') back = back.concat(Music.drumNotes(song.bars));
   back.sort((a, b) => a.t - b.t); backI = 0;
   length = Math.max(audio ? audioEnd() : 0, ...game.groups.map(g => g.t + 1), 1);
   songT = game.wait ? -2 : -3.2; counted = 9; finished = false; if (audio) audio.currentTime = 0; if (leadGain) duck(false);

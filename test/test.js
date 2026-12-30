@@ -47,6 +47,18 @@ if (require.main === module) (async () => {
   for (const p of [[0x90, 60, 80], [0x80, 0x90, 60, 80], [0x80, 0x81, 0x90, 60, 80]]) { got.length = 0; new C.BleDecoder(m => got.push(m)).push(Uint8Array.from(p)); assert.deepEqual(got, [[0x90, 60, 80]]); }
   const o8 = new C.Game([{ t: 1, d: 1, pitch: 60 }], { accept: 'octave' }); assert(!o8.press(74, 1, 0)); assert(o8.press(72, 1, 0)); assert(o8.done);
   const ak = new C.Game([{ t: 1, d: 1, pitch: 60 }, { t: 1, d: 1, pitch: 64 }], { accept: 'any' }); assert(ak.press(41, 1, 0)); assert.equal(ak.hits, 2); assert(ak.done);
+  (async () => { // a MIDI file with drums tells the piano's own beat when to play
+  const u32 = n => [n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255], trk = e => [77, 84, 114, 107, ...u32(e.length), ...e];
+  const file = (us, extra = []) => { // bars 2 and 3 of 4 have drums
+    const mel = [0, 0xff, 3, 6, ...Buffer.from('Melody')], dr = [];
+    for (let i = 0; i < 16; i++) mel.push(0, 0x90, 60 + i % 5, 90, 96, 0x80, 60 + i % 5, 0);
+    for (let i = 0; i < 16; i++) dr.push(...(i ? [0] : [131, 0]), 0x99, i % 2 ? 38 : 36, 100, 48, 0x89, i % 2 ? 38 : 36, 0);
+    const e = [0, 0xff, 0x2f, 0]; return Uint8Array.from([77, 84, 104, 100, ...u32(6), 0, 1, 0, 3, 0, 96, ...trk([0, 0xff, 0x51, 3, ...u32(us).slice(1), ...extra, ...e]), ...trk([...mel, ...e]), ...trk([...dr, ...e])]);
+  };
+  const load = async b => (await C.loadNotes(new Map([['a.mid', async () => b]]), {}, 'A')).bars;
+  const bars = await load(file(312500)); const a = require('assert');
+  a.deepEqual(bars.map(b => b.kit), [undefined, 17, 17, undefined]); a.deepEqual(bars.map(b => b.t), [0, 1.25, 2.5, 3.75]); a(bars[1].first && !bars[2].first);
+  a.equal((await load(file(500000)))[1].kit, 2); a.equal(await load(file(500000, [0, 0xff, 0x58, 4, 3, 2, 24, 8])), undefined); a.equal(await load(file(500000, [96, 0xff, 0x51, 3, 6, 26, 128])), undefined);
   console.log('core tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
 // The children's songs: every line and the chords add up, and all notes fit the piano's 36 keys.
@@ -57,4 +69,4 @@ for (const [name, beats, bpm] of [['Jingle Bells', 128, 112], ['The Wheels on th
 }
 // Through the phone, the first three songs keep the plain backing they always had.
 { const C = require('../src/core.js'), assert = require('assert'); for (const s of C.STARTERS.slice(0, 3)) assert(s.backing[1].notes.filter(n => n.t === s.backing[1].notes[0].t).length === 3 && s.pianoBack.length !== s.backing[1].notes.length && s.bars.length > 5, s.title); }
-console.log('song tests passed');
+console.log('song tests passed'); })().catch(e => { console.error(e); process.exit(1); });
